@@ -1,0 +1,30 @@
+mod app;
+mod icons;
+mod theme;
+
+use gpui_kit::*;
+
+use app::LauncherView;
+
+fn main() {
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(|cx| {
+            gpui_kit::init(cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(80.), px(60.)),
+                    size(px(1200.), px(820.)),
+                ))),
+                window_min_size: Some(size(px(1020.), px(720.))),
+                titlebar: None,
+                app_id: Some("ww-launcher".into()),
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                window.set_window_title("鸣潮 · 潮汐驾驶台");
+                cx.new(LauncherView::new)
+            })
+            .detach_and_log_err(cx);
+        });
+}

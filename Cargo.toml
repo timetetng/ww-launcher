@@ -1,0 +1,15 @@
+[package]
+name = "ww-launcher"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gpui-kit = "1.1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+material-colors = { version = "0.5", features = ["quantize"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
