@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Hsla, Svg, px, svg};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AppIcon {
     Star,
     Orbit,
@@ -13,9 +13,21 @@ pub enum AppIcon {
     Refresh,
     Close,
     Minus,
-    ArrowUpRight,
     ToolSliders,
     Moon,
+    Home,
+    Settings,
+    Check,
+    Trash,
+    Folder,
+    Terminal,
+    Server,
+    HardDrive,
+    Package,
+    Info,
+    Warning,
+    FileText,
+    Download,
 }
 
 impl AppIcon {
@@ -31,9 +43,21 @@ impl AppIcon {
             AppIcon::Refresh => include_bytes!("../assets/icons/refresh.svg"),
             AppIcon::Close => include_bytes!("../assets/icons/close.svg"),
             AppIcon::Minus => include_bytes!("../assets/icons/minus.svg"),
-            AppIcon::ArrowUpRight => include_bytes!("../assets/icons/arrow-up-right.svg"),
             AppIcon::ToolSliders => include_bytes!("../assets/icons/tool-sliders.svg"),
             AppIcon::Moon => include_bytes!("../assets/icons/moon.svg"),
+            AppIcon::Home => include_bytes!("../assets/icons/home.svg"),
+            AppIcon::Settings => include_bytes!("../assets/icons/settings.svg"),
+            AppIcon::Check => include_bytes!("../assets/icons/check.svg"),
+            AppIcon::Trash => include_bytes!("../assets/icons/trash.svg"),
+            AppIcon::Folder => include_bytes!("../assets/icons/folder.svg"),
+            AppIcon::Terminal => include_bytes!("../assets/icons/terminal.svg"),
+            AppIcon::Server => include_bytes!("../assets/icons/server.svg"),
+            AppIcon::HardDrive => include_bytes!("../assets/icons/hard-drive.svg"),
+            AppIcon::Package => include_bytes!("../assets/icons/package.svg"),
+            AppIcon::Info => include_bytes!("../assets/icons/info.svg"),
+            AppIcon::Warning => include_bytes!("../assets/icons/warning.svg"),
+            AppIcon::FileText => include_bytes!("../assets/icons/file-text.svg"),
+            AppIcon::Download => include_bytes!("../assets/icons/download.svg"),
         }
     }
 }

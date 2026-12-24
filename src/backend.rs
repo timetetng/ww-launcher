@@ -359,6 +359,49 @@ impl BackendClient {
         )
     }
 
+    pub fn resource_use(&self, game_path: &Path, tier: &str) -> Result<Value, BackendError> {
+        self.call(
+            "resource",
+            params(
+                &[("action", json!("use")), ("tier", json!(tier))],
+                Some(game_path),
+            ),
+        )
+    }
+
+    pub fn launch(&self, game_path: &Path) -> Result<Value, BackendError> {
+        self.call("launch", params(&[], Some(game_path)))
+    }
+
+    pub fn setup_check(&self, game_path: Option<&Path>) -> Result<Value, BackendError> {
+        self.call(
+            "setup_linux",
+            params(&[("action", json!("check"))], game_path),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn setup_run(
+        &self,
+        game_path: &Path,
+        yes: bool,
+        no_install: bool,
+        check_only: bool,
+        rebuild: bool,
+        proton: Option<&str>,
+    ) -> Result<Value, BackendError> {
+        let mut map = base_params(Some(game_path));
+        map.insert("action".to_string(), json!("run"));
+        map.insert("yes".to_string(), json!(yes));
+        map.insert("no_install".to_string(), json!(no_install));
+        map.insert("check_only".to_string(), json!(check_only));
+        map.insert("rebuild".to_string(), json!(rebuild));
+        if let Some(proton) = proton.filter(|value| !value.trim().is_empty()) {
+            map.insert("proton".to_string(), json!(proton.trim()));
+        }
+        self.call("setup_linux", Value::Object(map))
+    }
+
     pub fn checkout(
         &self,
         game_path: &Path,
@@ -857,6 +900,44 @@ for raw in sys.stdin:
         assert_eq!(
             resource_remove["params"],
             json!({"game_path": "/tmp/ww-launcher-test-game", "action": "remove", "tier": "sd", "confirmed": true})
+        );
+
+        let resource_use = client.resource_use(game, "hd").unwrap();
+        assert_method(&resource_use, "resource");
+        assert_eq!(
+            resource_use["params"],
+            json!({"game_path": "/tmp/ww-launcher-test-game", "action": "use", "tier": "hd"})
+        );
+
+        let launch = client.launch(game).unwrap();
+        assert_method(&launch, "launch");
+        assert_eq!(
+            launch["params"],
+            json!({"game_path": "/tmp/ww-launcher-test-game"})
+        );
+
+        let setup_check = client.setup_check(Some(game)).unwrap();
+        assert_method(&setup_check, "setup_linux");
+        assert_eq!(
+            setup_check["params"],
+            json!({"game_path": "/tmp/ww-launcher-test-game", "action": "check"})
+        );
+
+        let setup_run = client
+            .setup_run(game, true, false, false, true, Some("11.0-20"))
+            .unwrap();
+        assert_method(&setup_run, "setup_linux");
+        assert_eq!(
+            setup_run["params"],
+            json!({
+                "game_path": "/tmp/ww-launcher-test-game",
+                "action": "run",
+                "yes": true,
+                "no_install": false,
+                "check_only": false,
+                "rebuild": true,
+                "proton": "11.0-20"
+            })
         );
 
         let checkout = client

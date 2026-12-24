@@ -25,6 +25,19 @@ pub struct Palette {
     pub selected: Hsla,
     pub selected_border: Hsla,
     pub row_hover: Hsla,
+    pub nav: Hsla,
+    pub input: Hsla,
+    pub surface_dim: Hsla,
+    pub primary_container: Hsla,
+    pub on_primary_container: Hsla,
+    pub secondary_container: Hsla,
+    pub wave_track: Hsla,
+    pub error: Hsla,
+    pub error_container: Hsla,
+    pub on_error_container: Hsla,
+    pub success: Hsla,
+    pub scrim: Hsla,
+    pub toast: Hsla,
 }
 
 fn hex(rgb: Rgb, alpha: u8) -> Hsla {
@@ -68,6 +81,19 @@ impl Palette {
             selected: hex(p.tone(32), 186),
             selected_border: hex(p.tone(72), 150),
             row_hover: white(16),
+            nav: hex(n.tone(5), 210),
+            input: hex(n.tone(15), 225),
+            surface_dim: hex(n.tone(8), 205),
+            primary_container: hex(p.tone(28), 235),
+            on_primary_container: hex(p.tone(92), 255),
+            secondary_container: hex(nv.tone(28), 225),
+            wave_track: hex(nv.tone(22), 190),
+            error: Hsla::from(rgba(0xFFB4ABFF)),
+            error_container: Hsla::from(rgba(0x8C1D18E6)),
+            on_error_container: Hsla::from(rgba(0xFFDAD6FF)),
+            success: Hsla::from(rgba(0x9DDFA0FF)),
+            scrim: Hsla::from(rgba(0x00000099)),
+            toast: hex(n.tone(16), 245),
         }
     }
 }

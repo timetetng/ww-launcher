@@ -8157,6 +8157,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "material-colors",
+ "serde",
  "serde_json",
 ]
 

@@ -1,5 +1,9 @@
 mod app;
+mod components;
 mod icons;
+mod model;
+mod motion;
+mod render;
 mod theme;
 
 use gpui_kit::*;
@@ -11,6 +15,7 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx);
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                     point(px(80.), px(60.)),
@@ -23,7 +28,7 @@ fn main() {
             };
             gpui_kit::open_window(options, cx, |window, cx| {
                 window.set_window_title("鸣潮 · 潮汐驾驶台");
-                cx.new(LauncherView::new)
+                cx.new(|cx| LauncherView::new(window, cx))
             })
             .detach_and_log_err(cx);
         });
