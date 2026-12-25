@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=潮汐驾驶台
+Name[en]=Wuthering Waves Launcher
+GenericName=Wuthering Waves Launcher
+GenericName[zh_CN]=鸣潮启动器
+Comment=鸣潮 Linux 桌面启动器
+Exec=ww-launcher
+Icon=ww-launcher
+Terminal=false
+Categories=Game;
+Keywords=ww;wuwa;wuthering;wutheringwaves;mingchao;鸣潮;
+StartupNotify=false
+StartupWMClass=ww-launcher
