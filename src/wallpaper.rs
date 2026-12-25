@@ -1,0 +1,594 @@
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::model::settings_path;
+
+const CATALOG_JSON: &str = include_str!("../assets/wallpaper-pack.catalog.json");
+const USER_AGENT: &str = "ww-launcher-personal-wallpaper-fetch/0.1";
+const FILE_TIMEOUT: Duration = Duration::from_secs(180);
+pub const SUPPORTED_EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "webp", "gif", "bmp"];
+
+const PICK_SCRIPT: &str = r#"
+import os
+import sys
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+
+kind = sys.argv[1]
+title = "选择壁纸目录" if kind == "directory" else "选择壁纸图片"
+action = (
+    Gtk.FileChooserAction.SELECT_FOLDER
+    if kind == "directory"
+    else Gtk.FileChooserAction.OPEN
+)
+dialog = Gtk.FileChooserDialog(title=title, action=action)
+dialog.add_buttons(
+    "取消", Gtk.ResponseType.CANCEL, "选择", Gtk.ResponseType.ACCEPT
+)
+if kind == "file":
+    image_filter = Gtk.FileFilter()
+    image_filter.set_name("图片文件")
+    for pattern in (
+        "*.jpg", "*.jpeg", "*.png", "*.webp", "*.gif", "*.bmp",
+        "*.JPG", "*.JPEG", "*.PNG", "*.WEBP", "*.GIF", "*.BMP",
+    ):
+        image_filter.add_pattern(pattern)
+    dialog.add_filter(image_filter)
+home = os.path.expanduser("~")
+for candidate in (os.path.join(home, "Pictures"), home):
+    if os.path.isdir(candidate):
+        dialog.set_current_folder(candidate)
+        break
+response = dialog.run()
+path = dialog.get_filename() if response == Gtk.ResponseType.ACCEPT else ""
+dialog.destroy()
+sys.stdout.write(path or "")
+"#;
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogItem {
+    order: u32,
+    id: String,
+    title: String,
+    tab: String,
+    file: String,
+    source_url: String,
+    width: u32,
+    height: u32,
+    bytes: u64,
+    sha256: String,
+    position: String,
+    theme: Value,
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Debug)]
+pub struct WallpaperPackItem {
+    pub order: u32,
+    pub id: String,
+    pub title: String,
+    pub tab: String,
+    pub file: String,
+    pub source_url: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+    pub sha256: String,
+    pub position: String,
+    pub accent: [u8; 3],
+    pub path: PathBuf,
+    pub installed: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct WallpaperPackStatus {
+    pub dir: PathBuf,
+    pub items: Vec<WallpaperPackItem>,
+    pub installed_count: usize,
+    pub total_count: usize,
+    pub complete: bool,
+    pub total_bytes: u64,
+    pub installed_bytes: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct WallpaperProgress {
+    pub file: String,
+    pub index: usize,
+    pub count: usize,
+    pub completed_bytes: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct CustomImage {
+    pub path: PathBuf,
+    pub name: String,
+}
+
+pub fn pack_dir() -> PathBuf {
+    settings_path()
+        .parent()
+        .map(|parent| parent.join("wallpapers"))
+        .unwrap_or_else(|| PathBuf::from("wallpapers"))
+}
+
+fn catalog() -> Vec<CatalogItem> {
+    serde_json::from_str(CATALOG_JSON).unwrap_or_default()
+}
+
+fn catalog_accent(theme: &Value) -> [u8; 3] {
+    if let Some(text) = theme.get("accentRgb").and_then(Value::as_str) {
+        let channels: Vec<u8> = text
+            .split(',')
+            .filter_map(|part| part.trim().parse::<u8>().ok())
+            .collect();
+        if channels.len() == 3 {
+            return [channels[0], channels[1], channels[2]];
+        }
+    }
+    if let Some(hex) = theme
+        .get("accent")
+        .and_then(Value::as_str)
+        .and_then(|value| value.strip_prefix('#'))
+        && hex.len() == 6
+        && let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&hex[0..2], 16),
+            u8::from_str_radix(&hex[2..4], 16),
+            u8::from_str_radix(&hex[4..6], 16),
+        )
+    {
+        return [r, g, b];
+    }
+    [0x7f, 0xe0, 0xe6]
+}
+
+fn sha256_file(path: &Path) -> Option<String> {
+    let output = Command::new("sha256sum").arg(path).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    let hash = text.split_whitespace().next()?;
+    (hash.len() == 64).then(|| hash.to_ascii_lowercase())
+}
+
+fn is_valid(path: &Path, item: &CatalogItem) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() != item.bytes {
+        return false;
+    }
+    sha256_file(path)
+        .map(|digest| digest.eq_ignore_ascii_case(&item.sha256))
+        .unwrap_or(false)
+}
+
+pub fn status() -> WallpaperPackStatus {
+    let items = catalog();
+    let dir = pack_dir();
+    let mut rows = Vec::with_capacity(items.len());
+    let mut installed_count = 0usize;
+    let mut total_bytes = 0u64;
+    let mut installed_bytes = 0u64;
+    for item in &items {
+        let path = dir.join(&item.file);
+        let installed = is_valid(&path, item);
+        total_bytes += item.bytes;
+        if installed {
+            installed_count += 1;
+            installed_bytes += item.bytes;
+        }
+        rows.push(WallpaperPackItem {
+            order: item.order,
+            id: item.id.clone(),
+            title: item.title.clone(),
+            tab: item.tab.clone(),
+            file: item.file.clone(),
+            source_url: item.source_url.clone(),
+            width: item.width,
+            height: item.height,
+            bytes: item.bytes,
+            sha256: item.sha256.clone(),
+            position: item.position.clone(),
+            accent: catalog_accent(&item.theme),
+            path,
+            installed,
+        });
+    }
+    rows.sort_by_key(|item| item.order);
+    WallpaperPackStatus {
+        complete: !rows.is_empty() && installed_count == rows.len(),
+        total_count: rows.len(),
+        installed_count,
+        total_bytes,
+        installed_bytes,
+        dir,
+        items: rows,
+    }
+}
+
+fn make_progress(
+    file: &str,
+    index: usize,
+    count: usize,
+    completed_bytes: u64,
+    total_bytes: u64,
+) -> WallpaperProgress {
+    WallpaperProgress {
+        file: file.to_string(),
+        index,
+        count,
+        completed_bytes,
+        total_bytes,
+    }
+}
+
+fn download_one(
+    cancel: &AtomicBool,
+    item: &CatalogItem,
+    target: &Path,
+    base_bytes: u64,
+    total_bytes: u64,
+    index: usize,
+    count: usize,
+    on_progress: &mut impl FnMut(WallpaperProgress),
+) -> Result<(), String> {
+    let part = target.with_file_name(format!("{}.part", item.file));
+    let _ = fs::remove_file(&part);
+    let mut child = Command::new("curl")
+        .args([
+            "-L",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--connect-timeout",
+            "20",
+            "--max-time",
+            "180",
+            "-A",
+            USER_AGENT,
+            "-o",
+        ])
+        .arg(&part)
+        .arg(&item.source_url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("无法启动下载程序：{error}"))?;
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = fs::remove_file(&part);
+                return Err(format!("无法读取下载进程状态：{error}"));
+            }
+        }
+        if cancel.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = fs::remove_file(&part);
+            return Err("已取消".to_string());
+        }
+        if started.elapsed() > FILE_TIMEOUT {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = fs::remove_file(&part);
+            return Err("下载超时".to_string());
+        }
+        let partial = fs::metadata(&part).map(|meta| meta.len()).unwrap_or(0);
+        on_progress(make_progress(
+            &item.file,
+            index,
+            count,
+            base_bytes.saturating_add(partial),
+            total_bytes,
+        ));
+        thread::sleep(Duration::from_millis(150));
+    };
+    if cancel.load(Ordering::SeqCst) {
+        let _ = fs::remove_file(&part);
+        return Err("已取消".to_string());
+    }
+    if !status.success() {
+        let mut detail = String::new();
+        if let Some(mut stderr) = child.stderr.take() {
+            let _ = stderr.read_to_string(&mut detail);
+        }
+        let _ = fs::remove_file(&part);
+        let detail = detail.trim().to_string();
+        let detail = if detail.is_empty() {
+            format!("退出码 {}", status.code().unwrap_or(-1))
+        } else {
+            detail
+        };
+        return Err(format!("{}：{}", item.file, detail));
+    }
+    if !is_valid(&part, item) {
+        let _ = fs::remove_file(&part);
+        return Err(format!("{} 大小或 SHA-256 与清单不符", item.file));
+    }
+    fs::rename(&part, target).map_err(|error| {
+        let _ = fs::remove_file(&part);
+        format!("无法保存 {}：{error}", item.file)
+    })
+}
+
+pub fn fetch_pack(
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(WallpaperProgress),
+    mut log: impl FnMut(&'static str, String),
+) -> Result<WallpaperPackStatus, String> {
+    let items = catalog();
+    if items.is_empty() {
+        return Err("壁纸清单为空。".to_string());
+    }
+    let dir = pack_dir();
+    fs::create_dir_all(&dir).map_err(|error| format!("无法创建壁纸目录：{error}"))?;
+    let total_bytes: u64 = items.iter().map(|item| item.bytes).sum();
+    let count = items.len();
+    let mut completed_bytes = 0u64;
+    log(
+        "info",
+        "[开始] 正在拉取官方壁纸包（仅本机个人使用）…".to_string(),
+    );
+    for (index, item) in items.iter().enumerate() {
+        if cancel.load(Ordering::SeqCst) {
+            log("warning", "[提示] 已取消拉取官方壁纸包。".to_string());
+            return Err("已取消".to_string());
+        }
+        let target = dir.join(&item.file);
+        let position = index + 1;
+        if is_valid(&target, item) {
+            completed_bytes += item.bytes;
+            continue;
+        }
+        log(
+            "info",
+            format!("[提示] 下载壁纸 {position}/{count}：{}", item.title),
+        );
+        on_progress(make_progress(
+            &item.file,
+            position,
+            count,
+            completed_bytes,
+            total_bytes,
+        ));
+        if let Err(error) = download_one(
+            cancel,
+            item,
+            &target,
+            completed_bytes,
+            total_bytes,
+            position,
+            count,
+            &mut on_progress,
+        ) {
+            if error == "已取消" || cancel.load(Ordering::SeqCst) {
+                log("warning", "[提示] 已取消拉取官方壁纸包。".to_string());
+                return Err("已取消".to_string());
+            }
+            log("error", format!("[错误] 下载 {} 失败：{error}", item.file));
+            return Err(format!("下载 {} 失败：{error}", item.file));
+        }
+        completed_bytes += item.bytes;
+        on_progress(make_progress(
+            &item.file,
+            position,
+            count,
+            completed_bytes,
+            total_bytes,
+        ));
+    }
+    on_progress(make_progress(
+        "",
+        count,
+        count,
+        total_bytes,
+        total_bytes,
+    ));
+    log(
+        "success",
+        format!("[完成] 官方壁纸包已就绪（{count} 张，校验通过）。"),
+    );
+    Ok(status())
+}
+
+pub fn remove_pack() -> Result<WallpaperPackStatus, String> {
+    let dir = pack_dir();
+    let mut first_error: Option<String> = None;
+    if dir.is_dir() {
+        for item in catalog() {
+            for path in [
+                dir.join(&item.file),
+                dir.join(format!("{}.part", item.file)),
+            ] {
+                if path.is_file()
+                    && let Err(error) = fs::remove_file(&path)
+                {
+                    first_error.get_or_insert_with(|| format!("{error}"));
+                }
+            }
+        }
+    }
+    if let Some(error) = first_error {
+        return Err(format!("删除壁纸文件失败：{error}"));
+    }
+    Ok(status())
+}
+
+fn is_supported_extension(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|value| value.to_str()) else {
+        return false;
+    };
+    let ext = ext.to_ascii_lowercase();
+    SUPPORTED_EXTENSIONS.contains(&ext.as_str())
+}
+
+fn image_entry(path: &Path) -> Option<CustomImage> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || !is_supported_extension(path) {
+        return None;
+    }
+    Some(CustomImage {
+        path: path.to_path_buf(),
+        name: path.file_name()?.to_string_lossy().into_owned(),
+    })
+}
+
+fn collect_directory(path: &Path) -> Vec<CustomImage> {
+    let Ok(entries) = fs::read_dir(path) else {
+        return Vec::new();
+    };
+    let mut images: Vec<CustomImage> = entries
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| image_entry(&entry.path()))
+        .collect();
+    images.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    });
+    images
+}
+
+pub fn collect_custom_images(kind: Option<&str>, path: Option<&str>) -> Vec<CustomImage> {
+    let (Some(kind), Some(raw)) = (kind, path) else {
+        return Vec::new();
+    };
+    let path = PathBuf::from(raw);
+    match kind {
+        "file" => image_entry(&path).into_iter().collect(),
+        "directory" => collect_directory(&path),
+        _ => Vec::new(),
+    }
+}
+
+pub fn validate_custom(kind: &str, path: &Path) -> Result<Vec<CustomImage>, String> {
+    match kind {
+        "file" => {
+            if !path.is_file() {
+                return Err("所选图片不存在。".to_string());
+            }
+            if !is_supported_extension(path) {
+                return Err("只支持 jpg / jpeg / png / webp / gif / bmp 图片。".to_string());
+            }
+            Ok(image_entry(path).into_iter().collect())
+        }
+        "directory" => {
+            if !path.is_dir() {
+                return Err("所选路径不是文件夹。".to_string());
+            }
+            let images = collect_directory(path);
+            if images.is_empty() {
+                return Err(
+                    "所选目录里没有支持的图片（jpg / jpeg / png / webp / gif / bmp，只读取这一层）。"
+                        .to_string(),
+                );
+            }
+            Ok(images)
+        }
+        _ => Err("未知的自定义背景类型。".to_string()),
+    }
+}
+
+pub fn resolve_user_path(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    if trimmed == "~" {
+        return std::env::var_os("HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(trimmed));
+    }
+    if let Some(rest) = trimmed.strip_prefix("~/")
+        && let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty())
+    {
+        return PathBuf::from(home).join(rest);
+    }
+    PathBuf::from(trimmed)
+}
+
+pub fn pick_dialog(kind: &str) -> Result<Option<PathBuf>, String> {
+    let output = Command::new("python3")
+        .args(["-c", PICK_SCRIPT, kind])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|error| format!("无法启动文件选择器：{error}"))?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if detail.is_empty() {
+            format!("文件选择器退出码 {}", output.status.code().unwrap_or(-1))
+        } else {
+            detail
+        });
+    }
+    let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Ok((!path.is_empty()).then(|| PathBuf::from(path)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_parses_and_is_ordered() {
+        let items = catalog();
+        assert_eq!(items.len(), 23);
+        assert!(
+            items
+                .iter()
+                .all(|item| item.bytes > 0 && item.sha256.len() == 64)
+        );
+        let mut orders: Vec<u32> = items.iter().map(|item| item.order).collect();
+        orders.sort_unstable();
+        assert_eq!(orders, (1..=23).collect::<Vec<u32>>());
+    }
+
+    #[test]
+    fn sha256_matches_a_known_value() {
+        let path =
+            std::env::temp_dir().join(format!("ww-launcher-sha-test-{}.txt", std::process::id()));
+        fs::write(&path, b"abc").unwrap();
+        assert_eq!(
+            sha256_file(&path).as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn directory_scan_filters_and_sorts() {
+        let dir =
+            std::env::temp_dir().join(format!("ww-launcher-wallpaper-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("nested")).unwrap();
+        fs::write(dir.join("b.PNG"), b"b").unwrap();
+        fs::write(dir.join("a.jpg"), b"a").unwrap();
+        fs::write(dir.join("note.txt"), b"n").unwrap();
+        fs::write(dir.join("nested").join("c.png"), b"c").unwrap();
+        let images = collect_custom_images(Some("directory"), Some(&dir.to_string_lossy()));
+        let names: Vec<&str> = images.iter().map(|image| image.name.as_str()).collect();
+        assert_eq!(names, vec!["a.jpg", "b.PNG"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

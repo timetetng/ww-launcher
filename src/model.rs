@@ -31,16 +31,6 @@ pub struct ServerSpec {
     pub color: u32,
 }
 
-pub fn server_spec(key: &str) -> Option<ServerSpec> {
-    SERVERS.iter().find(|server| server.key == key).copied()
-}
-
-pub fn server_name(key: &str) -> &'static str {
-    server_spec(key)
-        .map(|server| server.name)
-        .unwrap_or("未知服务器")
-}
-
 pub fn tier_index(tier: &str) -> Option<usize> {
     match tier.to_ascii_uppercase().as_str() {
         "SD" => Some(0),
@@ -54,24 +44,78 @@ pub fn tier_index(tier: &str) -> Option<usize> {
 #[serde(default)]
 pub struct AppSettings {
     pub game_dir: String,
+    pub launch_command: String,
+    pub proton_version: String,
+    pub proton_dir: String,
+    pub prefix_path: String,
+    pub env_vars: String,
+    pub fps_overlay: bool,
+    pub gamemode: bool,
+    pub gamescope: bool,
+    pub resolution: String,
+    pub fullscreen: bool,
+    pub extra_args: String,
     pub auto_rotate: bool,
     pub rotate_secs: u64,
     pub reduce_motion: bool,
     pub wave_motion: bool,
+    pub progress_style: String,
     pub start_page: String,
+    pub theme_mode: String,
+    pub theme_color: String,
+    pub ui_font: String,
+    pub data_font: String,
+    pub background_blur: u8,
+    pub background_brightness: u8,
+    pub glass_opacity: u8,
+    pub tab_animation: bool,
+    pub tab_animation_curve: String,
+    pub tab_animation_bezier: [f32; 4],
+    pub tab_animation_speed: u8,
     pub wallpaper: Option<String>,
+    pub wallpaper_source: String,
+    pub custom_wallpaper_kind: Option<String>,
+    pub custom_wallpaper_path: Option<String>,
+    pub skip_server_switch_confirm: bool,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             game_dir: String::new(),
+            launch_command: String::new(),
+            proton_version: "latest".into(),
+            proton_dir: String::new(),
+            prefix_path: String::new(),
+            env_vars: String::new(),
+            fps_overlay: false,
+            gamemode: true,
+            gamescope: false,
+            resolution: String::new(),
+            fullscreen: false,
+            extra_args: String::new(),
             auto_rotate: true,
             rotate_secs: 15,
             reduce_motion: false,
             wave_motion: true,
+            progress_style: "water".into(),
             start_page: "home".into(),
+            theme_mode: "wallpaper".into(),
+            theme_color: "#7FE0E6".into(),
+            ui_font: "Noto Sans CJK SC".into(),
+            data_font: "JetBrainsMono NF".into(),
+            background_blur: 0,
+            background_brightness: 80,
+            glass_opacity: 70,
+            tab_animation: true,
+            tab_animation_curve: "custom".into(),
+            tab_animation_bezier: [0.34, 1.56, 0.64, 1.0],
+            tab_animation_speed: 100,
             wallpaper: None,
+            wallpaper_source: "official".into(),
+            custom_wallpaper_kind: None,
+            custom_wallpaper_path: None,
+            skip_server_switch_confirm: false,
         }
     }
 }
@@ -86,6 +130,59 @@ impl AppSettings {
         settings.rotate_secs = settings.rotate_secs.clamp(5, 300);
         if !matches!(settings.start_page.as_str(), "home" | "install") {
             settings.start_page = "home".into();
+        }
+        if !matches!(settings.progress_style.as_str(), "material" | "water") {
+            settings.progress_style = "water".into();
+        }
+        if !matches!(settings.theme_mode.as_str(), "wallpaper" | "custom") {
+            settings.theme_mode = "wallpaper".into();
+        }
+        if settings.ui_font.trim().is_empty() {
+            settings.ui_font = "Noto Sans CJK SC".into();
+        }
+        if settings.data_font.trim().is_empty() {
+            settings.data_font = "JetBrainsMono NF".into();
+        }
+        settings.glass_opacity = settings.glass_opacity.clamp(30, 100);
+        settings.background_brightness = settings.background_brightness.clamp(20, 100);
+        settings.background_blur = settings.background_blur.min(32);
+        if !matches!(
+            settings.tab_animation_curve.as_str(),
+            "jelly" | "custom" | "bezier-out" | "bezier-in-out" | "bezier-in" | "linear"
+        ) {
+            settings.tab_animation_curve = "custom".into();
+        }
+        let bezier = settings.tab_animation_bezier;
+        if bezier.iter().any(|value| !value.is_finite()) {
+            settings.tab_animation_bezier = [0.34, 1.56, 0.64, 1.0];
+        } else {
+            settings.tab_animation_bezier = [
+                bezier[0].clamp(0.0, 1.0),
+                bezier[1].clamp(-1.0, 2.0),
+                bezier[2].clamp(0.0, 1.0),
+                bezier[3].clamp(-1.0, 2.0),
+            ];
+        }
+        settings.tab_animation_speed = settings.tab_animation_speed.clamp(50, 200);
+        if crate::theme::parse_hex_color(&settings.theme_color).is_none() {
+            settings.theme_color = "#7FE0E6".into();
+        }
+        if !matches!(settings.wallpaper_source.as_str(), "official" | "custom") {
+            settings.wallpaper_source = "official".into();
+        }
+        let custom_valid = matches!(
+            settings.custom_wallpaper_kind.as_deref(),
+            Some("file" | "directory")
+        ) && settings
+            .custom_wallpaper_path
+            .as_deref()
+            .is_some_and(|path| !path.trim().is_empty());
+        if !custom_valid {
+            settings.custom_wallpaper_kind = None;
+            settings.custom_wallpaper_path = None;
+            if settings.wallpaper_source == "custom" {
+                settings.wallpaper_source = "official".into();
+            }
         }
         settings
     }
@@ -134,9 +231,6 @@ pub struct RealStatus {
     pub disk_free_bytes: Option<u64>,
     pub cache_bytes: Option<u64>,
     pub incomplete: Vec<String>,
-    pub schedule_target: Option<String>,
-    pub schedule_predownload: Option<String>,
-    pub schedule_maintenance: Option<String>,
 }
 
 impl RealStatus {
@@ -161,16 +255,7 @@ impl RealStatus {
                     .map(ToString::to_string)
                     .collect()
             })
-            .unwrap_or_default();
-        let schedule = object.get("schedule").and_then(Value::as_object);
-        let schedule_text = |key: &str| {
-            schedule
-                .and_then(|map| map.get(key))
-                .and_then(Value::as_str)
-                .filter(|value| !value.is_empty())
-                .map(ToString::to_string)
-        };
-        Ok(Self {
+            .unwrap_or_default();        Ok(Self {
             game_dir: text("game_dir"),
             server: text("server"),
             game_version: text("game_version"),
@@ -184,9 +269,56 @@ impl RealStatus {
             disk_free_bytes: object.get("disk_free_bytes").and_then(Value::as_u64),
             cache_bytes: object.get("cache_bytes").and_then(Value::as_u64),
             incomplete,
-            schedule_target: schedule_text("target"),
-            schedule_predownload: schedule_text("predownload"),
-            schedule_maintenance: schedule_text("maintenance"),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct UpdateCheck {
+    pub tool_version: Option<String>,
+    pub latest_tool_version: Option<String>,
+    pub tool_update_available: bool,
+    pub game_update_available: bool,
+    pub game_latest_version: Option<String>,
+    pub game_update_predownload: bool,
+    pub game_update_cached: bool,
+    pub maintenance_end: Option<f64>,
+}
+
+impl UpdateCheck {
+    pub fn from_value(value: &Value) -> Result<Self, String> {
+        let object = value
+            .as_object()
+            .ok_or_else(|| "更新检查响应不是 JSON 对象".to_string())?;
+        let text = |key: &str| {
+            object
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .map(ToString::to_string)
+        };
+        let number = |key: &str| object.get(key).and_then(Value::as_f64);
+        Ok(Self {
+            tool_version: text("tool_version"),
+            latest_tool_version: text("latest_tool_version"),
+            tool_update_available: object
+                .get("update_available")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            game_update_available: object
+                .get("game_update_available")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            game_latest_version: text("game_latest_version"),
+            game_update_predownload: object
+                .get("game_update_predownload")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            game_update_cached: object
+                .get("game_update_cached")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            maintenance_end: number("maintenance_end"),
         })
     }
 }
@@ -399,48 +531,6 @@ pub fn parse_clean_categories(value: &Value) -> Result<Vec<CleanCategory>, Strin
         .collect())
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct SetupStatus {
-    pub script: Option<String>,
-    pub script_exists: bool,
-    pub run_ww: Option<String>,
-    pub run_ww_exists: bool,
-    pub game_dir: Option<String>,
-    pub game_exists: bool,
-}
-
-impl SetupStatus {
-    pub fn from_value(value: &Value) -> Result<Self, String> {
-        let Some(object) = value.as_object() else {
-            return Err("运行环境检查响应不是 JSON 对象".into());
-        };
-        let text = |key: &str| {
-            object
-                .get(key)
-                .and_then(Value::as_str)
-                .filter(|value| !value.is_empty())
-                .map(ToString::to_string)
-        };
-        Ok(Self {
-            script: text("script"),
-            script_exists: object
-                .get("script_exists")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            run_ww: text("run_ww"),
-            run_ww_exists: object
-                .get("run_ww_exists")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            game_dir: text("game_dir"),
-            game_exists: object
-                .get("game_exists")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-        })
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct LogLookup {
     pub found: bool,
@@ -527,12 +617,6 @@ pub fn friendly_error(error: &BackendError) -> String {
     }
 }
 
-pub fn error_code(error: &BackendError) -> Option<&str> {
-    match error {
-        BackendError::Server { code, .. } => Some(code.as_str()),
-        _ => None,
-    }
-}
 
 pub fn game_path_from(settings: &AppSettings, config: Option<&ConfigSnapshot>) -> Option<PathBuf> {
     let raw = if !settings.game_dir.trim().is_empty() {
@@ -624,15 +708,6 @@ mod tests {
         assert_eq!(tiers[0].tier, "HD");
         assert!(tiers[0].installed());
         assert_eq!(tiers[1].state_label(), "未完成");
-
-        let setup = SetupStatus::from_value(&json!({
-            "script": "/repo/scripts/setup-linux.sh",
-            "script_exists": true,
-            "run_ww": "/home/u/.local/bin/run_ww",
-            "run_ww_exists": true
-        }))
-        .unwrap();
-        assert!(setup.script_exists && setup.run_ww_exists);
     }
 
     #[test]

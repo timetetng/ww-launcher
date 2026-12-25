@@ -1,9 +1,11 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{Hsla, div, px, relative, rgba};
+use gpui_kit::{
+    Hsla, LineCap, LineJoin, PathBuilder, PathStyle, Pixels, StrokeOptions, Window, div, point, px,
+    rgba,
+};
 
-use crate::app::{DATA_FONT, ProgressView};
+use crate::app::{ProgressStyle, ProgressView};
 use crate::icons::{AppIcon, icon};
-use crate::motion;
 use crate::theme::Palette;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -18,17 +20,25 @@ pub enum ButtonKind {
 pub fn card(t: Palette) -> gpui_kit::Div {
     div()
         .rounded(px(24.))
-        .bg(t.panel)
+        .bg(t.card_bg)
         .border_1()
-        .border_color(t.border)
+        .border_color(rgba(0xFFFFFF24))
+}
+
+pub fn glass(t: Palette) -> gpui_kit::Div {
+    div()
+        .rounded(px(20.))
+        .bg(t.glass_bg)
+        .border_1()
+        .border_color(rgba(0xFFFFFF2E))
 }
 
 pub fn soft_card(t: Palette) -> gpui_kit::Div {
     div()
         .rounded(px(18.))
-        .bg(t.surface_dim)
+        .bg(t.soft_bg)
         .border_1()
-        .border_color(t.border_soft)
+        .border_color(rgba(0xFFFFFF1F))
 }
 
 pub fn icon_button(
@@ -281,7 +291,7 @@ pub fn toggle_switch(
 }
 
 pub fn segmented_option(
-    id: &'static str,
+    id: impl Into<gpui_kit::ElementId>,
     label: impl Into<gpui_kit::SharedString>,
     selected: bool,
     t: Palette,
@@ -356,149 +366,373 @@ pub fn section_title(
         )
 }
 
-pub fn wave_progress(
+pub fn progress_bar(
     t: Palette,
     progress: Option<&ProgressView>,
     phase: f32,
-    wave_enabled: bool,
+    style: ProgressStyle,
+    animate: bool,
     compact: bool,
+    show_label: bool,
 ) -> gpui_kit::Div {
-    let active = progress.is_some();
-    let total = progress.and_then(|p| p.total).filter(|total| *total > 0.0);
-    let ratio = progress
-        .and_then(|p| total.map(|total| ((p.completed / total).clamp(0.0, 1.0)) as f32))
-        .unwrap_or(0.0);
-    let bars: Vec<_> = (0..44)
-        .map(|index| {
-            let level = if progress.is_some() {
-                if total.is_some() {
-                    let filled = (index as f32 + 0.5) / 44.0 <= ratio.max(0.04);
-                    if filled {
-                        motion::wave_level(index, phase)
-                    } else {
-                        0.22
-                    }
-                } else {
-                    motion::wave_level(index, phase)
-                }
-            } else {
-                0.25 + 0.08 * ((index as f32 * 0.62).sin() * 0.5 + 0.5)
-            };
-            let height = if compact { 16. } else { 34. };
-            let bar_h = px(3.0 + level.clamp(0.0, 1.0) * (height - 3.0));
-            let color = if let Some(_progress) = progress {
-                if total.is_some() {
-                    let filled = (index as f32 + 0.5) / 44.0 <= ratio.max(0.04);
-                    if filled {
-                        t.accent
-                    } else {
-                        t.text_faint.opacity(0.45)
-                    }
-                } else {
-                    t.accent.opacity(0.45 + 0.55 * level)
-                }
-            } else {
-                t.text_faint.opacity(0.45)
-            };
-            div()
-                .flex_1()
-                .h(bar_h)
-                .rounded_full()
-                .bg(color)
-                .opacity(if active { 1.0 } else { 0.75 })
-        })
-        .collect();
-
+    let label = progress
+        .map(|progress| progress.label.clone())
+        .unwrap_or_else(|| "准备就绪".into());
+    let metrics = progress.map(progress_metrics).unwrap_or_default();
+    let bar = match style {
+        ProgressStyle::MaterialLine => material_wave_bar(t, progress, phase, animate, compact),
+        ProgressStyle::WaterFill => clavis_wave_bar(t, progress, phase, animate, compact),
+    };
     div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(7.))
+        .gap(px(if compact { 4. } else { 7. }))
         .child(
             div()
-                .h(px(if compact { 20. } else { 38. }))
-                .w_full()
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(3.))
-                .children(bars),
+                .justify_between()
+                .gap(px(10.))
+                .when(show_label, |row| {
+                    row.child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_size(px(if compact { 10.5 } else { 12. }))
+                            .text_color(t.text_secondary)
+                            .text_ellipsis()
+                            .child(label),
+                    )
+                })
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex_none()
+                        .font_family(crate::app::data_font())
+                        .text_size(px(if compact { 10.5 } else { 11.5 }))
+                        .text_color(t.accent)
+                        .child(metrics),
+                ),
         )
-        .when(total.is_some(), |wrapper| {
-            let ratio = ratio.clamp(0.015, 1.0);
-            wrapper.child(
-                div()
-                    .h(px(4.))
-                    .w_full()
-                    .rounded_full()
-                    .bg(t.wave_track)
-                    .child(
-                        div()
-                            .h_full()
-                            .w(relative(ratio))
-                            .rounded_full()
-                            .bg(t.accent),
-                    ),
+        .child(bar)
+}
+
+pub fn progress_metrics(progress: &ProgressView) -> String {
+    let mut parts = Vec::new();
+    if let Some(speed) = progress.speed.filter(|speed| *speed > 0.0) {
+        parts.push(format!(
+            "{}/s",
+            crate::model::format_bytes(speed.max(0.0).round() as u64)
+        ));
+    }
+    if let Some(total) = progress.total.filter(|total| *total > 0.0) {
+        let percent = (progress.completed / total * 100.0).clamp(0.0, 100.0);
+        parts.push(format!("{percent:.0}%"));
+    } else if progress.completed > 0.0 && progress.speed.is_none() {
+        parts.push(crate::model::format_bytes(
+            progress.completed.max(0.0) as u64
+        ));
+    }
+    parts.join(" · ")
+}
+
+fn material_wave_bar(
+    t: Palette,
+    progress: Option<&ProgressView>,
+    phase: f32,
+    animate: bool,
+    compact: bool,
+) -> gpui_kit::Div {
+    let height = if compact { 26. } else { 38. };
+    let line_width = if compact { 3.6 } else { 4.8 };
+    let amplitude = if compact { 4.4 } else { 8.4 };
+    let dot = if compact { 5. } else { 7. };
+    let track_color = t.wave_track;
+    let accent = t.accent;
+    let total = progress.and_then(|progress| progress.total.filter(|total| *total > 0.0));
+    let ratio = progress
+        .and_then(|progress| total.map(|total| (progress.completed / total).clamp(0.0, 1.0) as f32))
+        .unwrap_or(0.0);
+    let indeterminate = progress.is_some() && total.is_none();
+    let active = progress.is_some();
+    let phase = if animate { phase } else { 0.25 };
+
+    div()
+        .relative()
+        .w_full()
+        .h(px(height))
+        .child(
+            gpui_kit::canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let width = bounds.size.width.as_f32();
+                    let height = bounds.size.height.as_f32();
+                    if width <= 0.0 || height <= 0.0 {
+                        return;
+                    }
+                    let origin = bounds.origin;
+                    let pad = line_width * 0.75;
+                    let left = pad;
+                    let right = (width - pad).max(left + 1.0);
+                    let center_y = height * 0.5;
+                    let track_width = right - left;
+                    let to_point = |x: f32, y: f32| point(origin.x + px(x), origin.y + px(y));
+                    paint_polyline(
+                        &[to_point(left, center_y), to_point(right, center_y)],
+                        line_width,
+                        track_color,
+                        window,
+                    );
+                    if !active {
+                        return;
+                    }
+                    if let Some(ratio) = indeterminate
+                        .then_some(dirichlet_phase(phase))
+                        .or_else(|| (!indeterminate).then_some(ratio))
+                    {
+                        let (start_x, end_x) = if indeterminate {
+                            let segment = track_width * 0.36;
+                            let start = left + track_width * ratio;
+                            (start, (start + segment).min(right))
+                        } else {
+                            (left, left + track_width * ratio.clamp(0.0, 1.0))
+                        };
+                        if end_x > start_x + 0.5 {
+                            let point_count = 96usize;
+                            let mut points = Vec::with_capacity(point_count + 1);
+                            let wave_length = if compact { 30.0 } else { 54.0 };
+                            for index in 0..=point_count {
+                                let u = index as f32 / point_count as f32;
+                                let x = start_x + (end_x - start_x) * u;
+                                let envelope = 0.30 + 0.70 * (std::f32::consts::PI * u).sin();
+                                let y = center_y
+                                    + amplitude
+                                        * envelope
+                                        * ((x / wave_length) * std::f32::consts::TAU
+                                            - phase * std::f32::consts::TAU)
+                                            .sin();
+                                points.push(to_point(x, y));
+                            }
+                            paint_polyline(&points, line_width * 2.6, accent.opacity(0.20), window);
+                            paint_polyline(&points, line_width, accent, window);
+                        }
+                    }
+                },
             )
-        })
-        .when(total.is_none() && active && wave_enabled, |wrapper| {
-            let left = (phase * 0.72).clamp(0.0, 1.0);
-            wrapper.child(
-                div()
-                    .h(px(4.))
-                    .w_full()
-                    .rounded_full()
-                    .bg(t.wave_track)
-                    .relative()
-                    .child(
-                        div()
-                            .absolute()
-                            .h_full()
-                            .w(relative(0.28))
-                            .left(relative(left))
-                            .rounded_full()
-                            .bg(t.accent),
-                    ),
-            )
-        })
+            .size_full(),
+        )
         .child(
             div()
-                .text_size(px(if compact { 11. } else { 12. }))
-                .font_family(DATA_FONT)
-                .text_color(t.text_muted)
-                .child(progress_text(progress)),
+                .absolute()
+                .right(px(2.))
+                .top(px((height - dot) * 0.5))
+                .size(px(dot))
+                .rounded_full()
+                .bg(track_color),
         )
 }
 
-fn progress_text(progress: Option<&ProgressView>) -> String {
-    let Some(progress) = progress else {
-        return t_idle_text();
+fn clavis_wave_bar(
+    t: Palette,
+    progress: Option<&ProgressView>,
+    phase: f32,
+    animate: bool,
+    compact: bool,
+) -> gpui_kit::Div {
+    let height = if compact { 20. } else { 30. };
+    let track_height: f32 = if compact { 4.2 } else { 6.0 };
+    let radius = track_height * 0.5;
+    let amplitude: f32 = if compact { 2.0 } else { 2.5 };
+    let gap: f32 = if compact { 6.0 } else { 10.0 };
+    let fade_length: f32 = if compact { 22.0 } else { 30.0 };
+    let wave_frequency = 0.12;
+    let secondary_frequency = 1.5;
+    let secondary_amplitude = 0.3;
+    let wave_bias = 1.3;
+    let accent = t.accent;
+    let track_color = accent.opacity(0.28);
+    let total = progress.and_then(|progress| progress.total.filter(|total| *total > 0.0));
+    let ratio = progress
+        .and_then(|progress| total.map(|total| (progress.completed / total).clamp(0.0, 1.0) as f32))
+        .unwrap_or(0.0);
+    let indeterminate = progress.is_some() && total.is_none();
+    let active = progress.is_some();
+    let phase = if animate { phase } else { 0.25 };
+
+    div()
+        .relative()
+        .w_full()
+        .h(px(height))
+        .child(
+            gpui_kit::canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let width = bounds.size.width.as_f32();
+                    let height = bounds.size.height.as_f32();
+                    if width <= 0.0 || height <= 0.0 {
+                        return;
+                    }
+                    let origin = bounds.origin;
+                    let center_y = height * 0.5;
+                    let to_point =
+                        |x: f32, y: f32| point(origin.x + px(x), origin.y + px(y));
+                    let draw_track = |start: f32, end: f32, window: &mut Window| {
+                        if end > start + 0.5 {
+                            paint_polyline(
+                                &[
+                                    to_point(start + radius, center_y),
+                                    to_point((end - radius).max(start + radius), center_y),
+                                ],
+                                track_height,
+                                track_color,
+                                window,
+                            );
+                        }
+                    };
+                    if !active {
+                        draw_track(0.0, width, window);
+                        return;
+                    }
+                    let playhead_ratio = if indeterminate {
+                        let cycle = phase.rem_euclid(1.0);
+                        let triangle = 1.0 - (2.0 * cycle - 1.0).abs();
+                        0.06 + 0.86 * triangle
+                    } else {
+                        ratio.clamp(0.0, 1.0)
+                    };
+                    let visual_x = width * playhead_ratio;
+                    let has_split = visual_x > 0.0 && visual_x < width;
+                    let played_end = if has_split {
+                        (visual_x - gap * 0.5).max(0.0)
+                    } else {
+                        visual_x.clamp(0.0, width)
+                    };
+                    let remaining_start = if has_split {
+                        (visual_x + gap * 0.5).min(width)
+                    } else {
+                        visual_x.clamp(0.0, width)
+                    };
+                    if remaining_start < width {
+                        draw_track(remaining_start, width, window);
+                    }
+                    if played_end <= 0.5 {
+                        return;
+                    }
+                    let mut builder = PathBuilder::fill();
+                    if played_end < radius * 2.0 {
+                        let r = played_end * 0.5;
+                        let steps = 16usize;
+                        for index in 0..=steps {
+                            let angle = index as f32 / steps as f32 * std::f32::consts::TAU;
+                            let p = to_point(
+                                r + angle.cos() * r,
+                                center_y + angle.sin() * r,
+                            );
+                            if index == 0 {
+                                builder.move_to(p);
+                            } else {
+                                builder.line_to(p);
+                            }
+                        }
+                        builder.close();
+                    } else {
+                        let end_center = played_end - radius;
+                        let half = track_height * 0.5;
+                        let arc_steps = 12usize;
+                        builder.move_to(to_point(end_center, center_y + half));
+                        builder.line_to(to_point(radius, center_y + half));
+                        for index in 1..=arc_steps {
+                            let t = index as f32 / arc_steps as f32;
+                            let angle = std::f32::consts::FRAC_PI_2 + t * std::f32::consts::PI;
+                            builder.line_to(to_point(
+                                radius + angle.cos() * radius,
+                                center_y + angle.sin() * radius,
+                            ));
+                        }
+                        let top_left = radius;
+                        let top_right = end_center;
+                        let samples = ((top_right - top_left) / 1.5).ceil().max(8.0) as usize;
+                        for index in 0..=samples {
+                            let t = index as f32 / samples as f32;
+                            let x = top_left + (top_right - top_left) * t;
+                            let left_dist = x - radius;
+                            let right_dist = end_center - x;
+                            let mut envelope = 1.0_f32;
+                            if left_dist < fade_length {
+                                envelope = (left_dist / fade_length * std::f32::consts::FRAC_PI_2).sin();
+                            }
+                            if right_dist < fade_length {
+                                let right_env = (right_dist / fade_length
+                                    * std::f32::consts::FRAC_PI_2)
+                                    .sin();
+                                envelope = envelope.min(right_env);
+                            }
+                            let wave1 = (x * wave_frequency - phase * std::f32::consts::TAU).sin();
+                            let wave2 = (x * wave_frequency * secondary_frequency
+                                - phase * std::f32::consts::TAU * 2.0)
+                                .sin()
+                                * secondary_amplitude;
+                            let combined = ((wave1 + wave2 + wave_bias) / (2.0 * wave_bias))
+                                .clamp(0.0, 1.0);
+                            let y = center_y
+                                - half
+                                - combined * amplitude * envelope.max(0.0);
+                            builder.line_to(to_point(x, y));
+                        }
+                        for index in 0..=arc_steps {
+                            let t = index as f32 / arc_steps as f32;
+                            let angle = -std::f32::consts::FRAC_PI_2 + t * std::f32::consts::PI;
+                            builder.line_to(to_point(
+                                end_center + angle.cos() * radius,
+                                center_y + angle.sin() * radius,
+                            ));
+                        }
+                        builder.close();
+                    }
+                    if let Ok(path) = builder.build() {
+                        window.paint_path(path, accent);
+                    }
+                },
+            )
+            .size_full(),
+        )
+}
+
+fn dirichlet_phase(phase: f32) -> f32 {
+    let cycle = (phase * 0.72) % 1.0;
+    cycle * 1.18 - 0.09
+}
+
+pub(crate) fn paint_polyline(
+    points: &[gpui_kit::Point<Pixels>],
+    line_width: f32,
+    color: Hsla,
+    window: &mut Window,
+) {
+    let Some((first, rest)) = points.split_first() else {
+        return;
     };
-    if let Some(total) = progress.total.filter(|total| *total > 0.0) {
-        return format!(
-            "{} · {:.0}%",
-            progress.label,
-            (progress.completed / total * 100.0).clamp(0.0, 100.0)
-        );
+    let style = PathStyle::Stroke(StrokeOptions {
+        line_width,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        miter_limit: 1.0,
+    });
+    let mut builder = PathBuilder::stroke(px(line_width)).with_style(style);
+    builder.move_to(*first);
+    for point in rest {
+        builder.line_to(*point);
     }
-    if progress.completed > 0.0 {
-        format!(
-            "{} · {}",
-            progress.label,
-            crate::model::format_bytes(progress.completed.max(0.0) as u64)
-        )
-    } else {
-        progress.label.clone()
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
     }
-}
-
-fn t_idle_text() -> String {
-    "准备就绪".into()
 }
 
 pub fn mono(text: impl Into<gpui_kit::SharedString>, size: f32, color: Hsla) -> gpui_kit::Div {
     div()
-        .font_family(DATA_FONT)
+        .font_family(crate::app::data_font())
         .text_size(px(size))
         .text_color(color)
         .child(text.into())

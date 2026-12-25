@@ -1,10 +1,17 @@
 mod app;
+mod clean;
 mod components;
+mod home;
 mod icons;
+mod install;
+mod modal;
 mod model;
 mod motion;
 mod render;
+mod runtime;
+mod settings;
 mod theme;
+mod wallpaper;
 
 use gpui_kit::*;
 

@@ -1,31 +1,175 @@
-use std::path::PathBuf;
+use std::cell::Cell;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::fs;
+use std::hash::{Hash, Hasher};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, Hsla, Window, rgba};
+use gpui_kit::{Context, Entity, Hsla, SharedString, Window, rgba};
 use serde_json::Value;
 use ww_launcher::backend::{BackendClient, BackendConfig, BackendError, BackendEvent};
 
+use crate::motion;
 use crate::model::{
-    AppSettings, CleanCategory, ConfigSnapshot, LogLookup, RealStatus, ResourceTier, SetupStatus,
+    AppSettings, CleanCategory, ConfigSnapshot, LogLookup, RealStatus, ResourceTier, UpdateCheck,
     friendly_error,
 };
-use crate::theme::{Palette, extract_palette};
+use crate::runtime::{self, SetupOptions};
+use crate::theme::{Palette, extract_palette, fallback_palette, palette_from_rgb, parse_hex_color};
+use crate::wallpaper::{self, CustomImage, WallpaperPackStatus, WallpaperProgress};
 
 pub const SANS: &str = "Noto Sans CJK SC";
 pub const DATA_FONT: &str = "JetBrainsMono NF";
+
+static FONTS: OnceLock<RwLock<(SharedString, SharedString)>> = OnceLock::new();
+
+fn font_slot() -> &'static RwLock<(SharedString, SharedString)> {
+    FONTS.get_or_init(|| RwLock::new((SharedString::from(SANS), SharedString::from(DATA_FONT))))
+}
+
+pub fn sync_fonts(settings: &AppSettings) {
+    let ui = if settings.ui_font.trim().is_empty() {
+        SANS.to_string()
+    } else {
+        settings.ui_font.clone()
+    };
+    let data = if settings.data_font.trim().is_empty() {
+        DATA_FONT.to_string()
+    } else {
+        settings.data_font.clone()
+    };
+    if let Ok(mut slot) = font_slot().write() {
+        *slot = (SharedString::from(ui), SharedString::from(data));
+    }
+}
+
+pub fn ui_font() -> SharedString {
+    font_slot()
+        .read()
+        .map(|slot| slot.0.clone())
+        .unwrap_or_else(|_| SharedString::from(SANS))
+}
+
+pub fn data_font() -> SharedString {
+    font_slot()
+        .read()
+        .map(|slot| slot.1.clone())
+        .unwrap_or_else(|_| SharedString::from(DATA_FONT))
+}
+
+pub fn load_system_fonts() -> Vec<String> {
+    let mut families = BTreeSet::new();
+    for fallback in [SANS, DATA_FONT] {
+        families.insert(fallback.to_string());
+    }
+    if let Ok(output) = std::process::Command::new("fc-list")
+        .args([":", "family"])
+        .output()
+    {
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            if let Some(first) = line.split(',').next() {
+                let name = first.trim();
+                if !name.is_empty() {
+                    families.insert(name.to_string());
+                }
+            }
+        }
+    }
+    families.into_iter().collect()
+}
+
+static BLUR_FAILURES: OnceLock<std::sync::Mutex<HashSet<u64>>> = OnceLock::new();
+
+fn blur_failures() -> &'static std::sync::Mutex<HashSet<u64>> {
+    BLUR_FAILURES.get_or_init(|| std::sync::Mutex::new(HashSet::new()))
+}
+
+fn remember_blur_failure(key: u64) {
+    if let Ok(mut failures) = blur_failures().lock() {
+        failures.insert(key);
+    }
+}
+
+pub fn blurred_wallpaper_path(path: &Path, sigma: u8) -> Option<PathBuf> {
+    if sigma == 0 {
+        return Some(path.to_path_buf());
+    }
+    let cache_base = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join(".cache")
+        });
+    let cache_dir = cache_base.join("ww-launcher").join("blur");
+    let meta = fs::metadata(path).ok();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut hasher);
+    sigma.hash(&mut hasher);
+    if let Some(meta) = &meta {
+        meta.len().hash(&mut hasher);
+        meta.modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|time| time.as_secs())
+            .hash(&mut hasher);
+    }
+    let cache_key = hasher.finish();
+    if blur_failures()
+        .lock()
+        .map(|failures| failures.contains(&cache_key))
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    let target = cache_dir.join(format!("{cache_key:016x}.png"));
+    if target.exists() {
+        return Some(target);
+    }
+    if fs::create_dir_all(&cache_dir).is_err() {
+        remember_blur_failure(cache_key);
+        return None;
+    }
+    let image = match image::open(path) {
+        Ok(image) => image,
+        Err(_) => {
+            remember_blur_failure(cache_key);
+            return None;
+        }
+    };
+    let resized = if image.width() > 1920 || image.height() > 1080 {
+        image.thumbnail(1920, 1080)
+    } else {
+        image
+    };
+    let blurred = image::imageops::blur(&resized.to_rgba8(), sigma as f32);
+    if image::DynamicImage::ImageRgba8(blurred)
+        .save(&target)
+        .is_err()
+    {
+        remember_blur_failure(cache_key);
+        return None;
+    }
+    Some(target)
+}
 const BACKEND_POLL_INTERVAL: Duration = Duration::from_millis(80);
 const WAVE_INTERVAL: Duration = Duration::from_millis(40);
+const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(300);
 const TOAST_DURATION: Duration = Duration::from_millis(3200);
-pub const TIER_LABELS: [(&str, &str, &str); 3] = [
-    ("SD", "标清", "流畅"),
-    ("HD", "高清", "均衡"),
-    ("UHD", "极致", "精细"),
-];
+pub const TIER_LABELS: [(&str, &str); 3] = [("SD", "流畅"), ("HD", "高清"), ("UHD", "极致")];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -37,17 +181,26 @@ pub enum Page {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
-    App,
+    Appearance,
+    Runtime,
+    Maintenance,
     Config,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ProgressStyle {
+    MaterialLine,
+    WaterFill,
 }
 
 #[derive(Clone)]
 pub struct Wallpaper {
-    pub key: &'static str,
-    pub title: &'static str,
-    pub subtitle: &'static str,
+    pub key: String,
+    pub title: String,
+    pub subtitle: String,
     pub path: PathBuf,
     pub palette: Palette,
+    pub palette_ready: bool,
 }
 
 #[derive(Clone)]
@@ -59,10 +212,43 @@ pub struct Server {
 }
 
 #[derive(Clone)]
+pub struct LogLine {
+    pub source: &'static str,
+    pub message: String,
+}
+
+#[derive(Clone)]
 pub struct ProgressView {
+    pub kind: Option<String>,
     pub label: String,
     pub completed: f64,
     pub total: Option<f64>,
+    pub speed: Option<f64>,
+    pub seq: u64,
+}
+
+impl ProgressView {
+    pub fn indeterminate(label: impl Into<String>) -> Self {
+        Self {
+            kind: None,
+            label: label.into(),
+            completed: 0.0,
+            total: None,
+            speed: None,
+            seq: 0,
+        }
+    }
+
+    pub fn is_overall(&self) -> bool {
+        matches!(
+            self.kind.as_deref(),
+            Some("download_overall" | "stage_overall" | "overall")
+        ) || self.label == "Total Download"
+    }
+
+    pub fn is_stage_group(&self) -> bool {
+        self.kind.as_deref() == Some("stage_group")
+    }
 }
 
 #[derive(Clone)]
@@ -86,8 +272,7 @@ pub enum ConfirmAction {
     InstallTier(String),
     Checkout(String),
     DownloadGame { server: String, tier: String },
-    Incremental(String),
-    UpdateTool,
+    StopGame,
 }
 
 #[derive(Clone)]
@@ -99,26 +284,93 @@ pub struct ConfirmDialog {
     pub action: ConfirmAction,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MetaField {
+    LaunchCommand,
+    ProtonVersion,
+    ProtonDir,
+    PrefixPath,
+    EnvVars,
+    Resolution,
+    ExtraArgs,
+}
+
+impl MetaField {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::LaunchCommand => "自定义启动命令",
+            Self::ProtonVersion => "dwproton 版本",
+            Self::ProtonDir => "dwproton 目录",
+            Self::PrefixPath => "Prefix 路径",
+            Self::EnvVars => "自定义环境变量",
+            Self::Resolution => "分辨率",
+            Self::ExtraArgs => "额外游戏参数",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::LaunchCommand => {
+                "留空时使用内建 dwproton 启动；填写后改为执行该命令（由 /bin/sh -c 解析）。"
+            }
+            Self::ProtonVersion => "填写具体 dwproton 版本号，或填写 latest 使用最新版本。",
+            Self::ProtonDir => "可选：直接指定已解压的 dwproton 目录，留空时自动检测与下载。",
+            Self::PrefixPath => "可选：Wine prefix 目录，留空时使用 $WW_LINUX_HOME/prefix。",
+            Self::EnvVars => "KEY=VALUE，可用换行或分号分隔多条；在启动游戏时注入。",
+            Self::Resolution => "留空由游戏决定，或填写例如 1920x1080。",
+            Self::ExtraArgs => "按 shell 规则拆分后追加给游戏可执行文件，例如 -windowed -dx12。",
+        }
+    }
+
+    pub fn value(self, settings: &AppSettings) -> String {
+        match self {
+            Self::LaunchCommand => settings.launch_command.clone(),
+            Self::ProtonVersion => settings.proton_version.clone(),
+            Self::ProtonDir => settings.proton_dir.clone(),
+            Self::PrefixPath => settings.prefix_path.clone(),
+            Self::EnvVars => settings.env_vars.clone(),
+            Self::Resolution => settings.resolution.clone(),
+            Self::ExtraArgs => settings.extra_args.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FontTarget {
+    Ui,
+    Data,
+}
+
 pub enum Modal {
     None,
     Confirm(ConfirmDialog),
     EditConfig { key: String, description: String },
     EditGameDir,
+    EditMeta(MetaField),
     Log(LogLookup),
+    Wallpaper,
+    WallpaperPath,
+    Backend,
+    FontPicker(FontTarget),
+    EditThemeColor,
 }
 
 pub enum UiMessage {
     Status(Result<Value, BackendError>),
     Config(Result<Value, BackendError>),
     Resources(Result<Value, BackendError>),
-    SetupCheck(Result<Value, BackendError>),
     Clean(Result<Value, BackendError>),
     CleanDone(Result<Value, BackendError>),
-    SetupDone(Result<Value, BackendError>),
-    Launch(Result<Value, BackendError>),
+    SetupDone(Result<runtime::SetupOutcome, String>),
+    RuntimeLog(String),
+    GameLog(String),
+    Cancel(Result<Value, BackendError>),
+    Launch(Result<runtime::LaunchInfo, String>),
+    GameStop(Result<usize, String>),
     Log(Result<Value, BackendError>),
     ConfigSet(Result<Value, BackendError>),
     ConfigReset(Result<Value, BackendError>),
+    UpdateCheck(Result<Value, BackendError>),
     TierAction {
         tier: String,
         result: Result<Value, BackendError>,
@@ -133,10 +385,29 @@ pub enum UiMessage {
         result: Result<Value, BackendError>,
     },
     ToolUpdate(Result<Value, BackendError>),
+    WallpaperProgress(WallpaperProgress),
+    WallpaperLog {
+        level: &'static str,
+        message: String,
+    },
+    WallpaperFetch(Result<WallpaperPackStatus, String>),
+    WallpaperRemoved(Result<WallpaperPackStatus, String>),
+    WallpaperPicked {
+        kind: String,
+        result: Result<Option<PathBuf>, String>,
+    },
 }
 
 pub struct LauncherView {
     pub wallpapers: Vec<Wallpaper>,
+    pub builtin_wallpapers: Vec<Wallpaper>,
+    pub wallpaper_pack: WallpaperPackStatus,
+    pub custom_images: Vec<CustomImage>,
+    pub palette_cache: HashMap<String, Palette>,
+    pub wallpaper_busy: bool,
+    pub wallpaper_progress: Option<WallpaperProgress>,
+    pub wallpaper_pick_busy: bool,
+    pub wallpaper_cancel: Arc<AtomicBool>,
     pub order: Vec<usize>,
     pub order_pos: usize,
     pub current: usize,
@@ -149,6 +420,13 @@ pub struct LauncherView {
     pub tier_index: usize,
     pub tier_open: bool,
     pub page: Page,
+    pub previous_page: Option<Page>,
+    pub page_anim_seq: u64,
+    pub previous_settings_tab: Option<SettingsTab>,
+    pub settings_tab_anim_seq: u64,
+    pub bezier_drag: Option<usize>,
+    pub bezier_chart_rect: Rc<Cell<(f32, f32, f32, f32)>>,
+    pub system_fonts: Vec<String>,
     pub settings_tab: SettingsTab,
     pub settings: AppSettings,
     pub settings_dirty: bool,
@@ -157,7 +435,7 @@ pub struct LauncherView {
     pub status: Option<RealStatus>,
     pub config: Option<ConfigSnapshot>,
     pub resources: Option<Vec<ResourceTier>>,
-    pub setup: Option<SetupStatus>,
+    pub setup: Option<runtime::RuntimeStatus>,
     pub clean_categories: Option<Vec<CleanCategory>>,
     pub selected_clean: Vec<String>,
     pub log_lookup: Option<LogLookup>,
@@ -170,19 +448,37 @@ pub struct LauncherView {
     pub config_mutating: bool,
     pub setup_running: bool,
     pub launching: bool,
+    pub game_running: bool,
+    pub stopping_game: bool,
+    pub game_launch_started: Option<Instant>,
     pub checkout_busy: bool,
     pub game_job: Option<String>,
     pub incremental_busy: Option<String>,
     pub tool_updating: bool,
+    pub update_check: Option<UpdateCheck>,
+    pub update_check_busy: bool,
+    pub manual_update_check: bool,
+    pub last_update_check: Option<Instant>,
     pub tier_busy: Option<String>,
     pub modal: Modal,
     pub text_input: Entity<InputState>,
+    pub font_search: Entity<InputState>,
+    pub slider_brightness: Entity<SliderState>,
+    pub slider_blur: Entity<SliderState>,
+    pub slider_glass: Entity<SliderState>,
+    pub slider_speed: Entity<SliderState>,
     pub ui_tx: Sender<UiMessage>,
     pub last_log: Option<String>,
+    pub logs: VecDeque<LogLine>,
+    pub cancel_requested: bool,
     pub progress: Option<ProgressView>,
+    pub progress_tasks: HashMap<u64, ProgressView>,
+    pub progress_seen_overall: bool,
+    pub progress_seq: u64,
     pub wave_phase: f32,
     pub toast: Option<Toast>,
     pub toast_seq: u64,
+    pub confirm_remember: bool,
 }
 
 impl LauncherView {
@@ -192,26 +488,28 @@ impl LauncherView {
             ("jade", "翠潮", "原创默认 · 汐林", "wallpapers/jade.png"),
             ("amber", "余晖", "原创默认 · 熔金", "wallpapers/amber.png"),
         ];
-        let wallpapers: Vec<Wallpaper> = specs
+        let builtin_wallpapers: Vec<Wallpaper> = specs
             .iter()
             .map(|(key, title, subtitle, rel)| {
                 let path = asset(rel);
                 let palette = extract_palette(&path);
                 Wallpaper {
-                    key,
-                    title,
-                    subtitle,
+                    key: (*key).to_string(),
+                    title: (*title).to_string(),
+                    subtitle: (*subtitle).to_string(),
                     path,
                     palette,
+                    palette_ready: true,
                 }
             })
             .collect();
         let settings = AppSettings::load();
-        let current = settings
-            .wallpaper
-            .as_deref()
-            .and_then(|key| wallpapers.iter().position(|w| w.key == key))
-            .unwrap_or(0);
+        let initial_key = settings.wallpaper.clone();
+        let wallpaper_pack = wallpaper::status();
+        let custom_images = wallpaper::collect_custom_images(
+            settings.custom_wallpaper_kind.as_deref(),
+            settings.custom_wallpaper_path.as_deref(),
+        );
         let page = if settings.start_page == "install" {
             Page::Install
         } else {
@@ -225,13 +523,114 @@ impl LauncherView {
         };
         let status_busy = false;
         let text_input = cx.new(|cx| InputState::new(window, cx));
-        let settings_tab = SettingsTab::App;
+        let font_search = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe(&font_search, |_: &mut Self, _, _: &InputEvent, cx| {
+            cx.notify();
+        })
+        .detach();
+        let slider_brightness = cx.new(|_| {
+            SliderState::new()
+                .min(20.)
+                .max(100.)
+                .step(1.)
+                .default_value(settings.background_brightness as f32)
+        });
+        let slider_blur = cx.new(|_| {
+            SliderState::new()
+                .min(0.)
+                .max(24.)
+                .step(2.)
+                .default_value(settings.background_blur as f32)
+        });
+        let slider_glass = cx.new(|_| {
+            SliderState::new()
+                .min(30.)
+                .max(100.)
+                .step(1.)
+                .default_value(settings.glass_opacity as f32)
+        });
+        let slider_speed = cx.new(|_| {
+            SliderState::new()
+                .min(50.)
+                .max(200.)
+                .step(5.)
+                .default_value(settings.tab_animation_speed as f32)
+        });
+        cx.subscribe(&slider_brightness, |this: &mut Self, _, event: &SliderEvent, cx| {
+            match event {
+                SliderEvent::Change(value) => {
+                    this.settings.background_brightness = value.start().round() as u8;
+                    cx.notify();
+                }
+                SliderEvent::Release(value) => {
+                    this.settings.background_brightness = value.start().round() as u8;
+                    if let Err(error) = this.settings.save() {
+                        this.notify_error(error);
+                    }
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        cx.subscribe(&slider_blur, |this: &mut Self, _, event: &SliderEvent, cx| {
+            if let SliderEvent::Release(value) = event {
+                this.settings.background_blur = value.start().round() as u8;
+                if let Err(error) = this.settings.save() {
+                    this.notify_error(error);
+                }
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.subscribe(&slider_glass, |this: &mut Self, _, event: &SliderEvent, cx| {
+            match event {
+                SliderEvent::Change(value) => {
+                    this.settings.glass_opacity = value.start().round() as u8;
+                    cx.notify();
+                }
+                SliderEvent::Release(value) => {
+                    this.settings.glass_opacity = value.start().round() as u8;
+                    if let Err(error) = this.settings.save() {
+                        this.notify_error(error);
+                    }
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        cx.subscribe(&slider_speed, |this: &mut Self, _, event: &SliderEvent, cx| {
+            match event {
+                SliderEvent::Change(value) => {
+                    this.settings.tab_animation_speed = value.start().round() as u8;
+                    cx.notify();
+                }
+                SliderEvent::Release(value) => {
+                    this.settings.tab_animation_speed = value.start().round() as u8;
+                    if let Err(error) = this.settings.save() {
+                        this.notify_error(error);
+                    }
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        let settings_tab = SettingsTab::Appearance;
+        sync_fonts(&settings);
 
+        let builtin_count = builtin_wallpapers.len();
         let mut view = Self {
-            wallpapers,
-            order: (0..specs.len()).collect(),
+            wallpapers: builtin_wallpapers.clone(),
+            builtin_wallpapers,
+            wallpaper_pack,
+            custom_images,
+            palette_cache: HashMap::new(),
+            wallpaper_busy: false,
+            wallpaper_progress: None,
+            wallpaper_pick_busy: false,
+            wallpaper_cancel: Arc::new(AtomicBool::new(false)),
+            order: (0..builtin_count).collect(),
             order_pos: 0,
-            current,
+            current: 0,
             paused: false,
             idle_secs: 0,
             servers: crate::model::SERVERS
@@ -249,6 +648,13 @@ impl LauncherView {
             tier_index: 0,
             tier_open: false,
             page,
+            previous_page: None,
+            page_anim_seq: 0,
+            previous_settings_tab: None,
+            settings_tab_anim_seq: 0,
+            bezier_drag: None,
+            bezier_chart_rect: Rc::new(Cell::new((0.0, 0.0, 0.0, 0.0))),
+            system_fonts: Vec::new(),
             settings_tab,
             settings,
             settings_dirty: false,
@@ -270,25 +676,46 @@ impl LauncherView {
             config_mutating: false,
             setup_running: false,
             launching: false,
+            game_running: false,
+            stopping_game: false,
+            game_launch_started: None,
             checkout_busy: false,
             game_job: None,
             incremental_busy: None,
             tool_updating: false,
+            update_check: None,
+            update_check_busy: false,
+            manual_update_check: false,
+            last_update_check: None,
             tier_busy: None,
             modal: Modal::None,
             text_input,
+            font_search,
+            slider_brightness,
+            slider_blur,
+            slider_glass,
+            slider_speed,
             ui_tx,
             last_log: None,
+            logs: VecDeque::new(),
+            cancel_requested: false,
             progress: None,
+            progress_tasks: HashMap::new(),
+            progress_seen_overall: false,
+            progress_seq: 0,
             wave_phase: 0.0,
             toast: None,
             toast_seq: 0,
+            confirm_remember: false,
         };
+        view.rebuild_wallpaper_pool(initial_key.as_deref());
 
+        if let Some(error) = view.backend_error.clone() {
+            view.push_log("ww-manager", "error", format!("后端启动失败：{error}"));
+        }
         if view.backend.is_some() {
             view.refresh_status(cx);
             view.refresh_config(cx);
-            view.refresh_setup(cx);
             if page == Page::Install {
                 view.refresh_resources(cx);
             }
@@ -296,6 +723,8 @@ impl LauncherView {
                 view.refresh_clean(cx);
             }
         }
+        view.refresh_setup(cx);
+        view.check_updates(cx);
 
         cx.spawn(async move |this, cx| {
             loop {
@@ -310,6 +739,13 @@ impl LauncherView {
                         for event in backend.drain_events() {
                             this.apply_backend_event(event);
                             dirty = true;
+                        }
+                        if !this.update_check_busy
+                            && this
+                                .last_update_check
+                                .is_none_or(|last| last.elapsed() >= UPDATE_CHECK_INTERVAL)
+                        {
+                            this.check_updates(cx);
                         }
                     }
                     if let Some(toast) = &this.toast
@@ -344,6 +780,29 @@ impl LauncherView {
                     } else {
                         this.idle_secs = 0;
                     }
+                    let running = this
+                        .effective_path()
+                        .is_some_and(|path| runtime::game_running(&path, &this.settings));
+                    if running != this.game_running {
+                        this.game_running = running;
+                        dirty = true;
+                    }
+                    if running {
+                        if this.launching {
+                            this.launching = false;
+                            this.game_launch_started = None;
+                            dirty = true;
+                        }
+                    } else if this.launching
+                        && this
+                            .game_launch_started
+                            .is_some_and(|started| started.elapsed() > Duration::from_secs(25))
+                    {
+                        this.launching = false;
+                        this.game_launch_started = None;
+                        this.push_log("launcher", "warning", "未检测到游戏主进程，请查看运行日志");
+                        dirty = true;
+                    }
                     if dirty {
                         cx.notify();
                     }
@@ -375,19 +834,504 @@ impl LauncherView {
     }
 
     pub fn palette(&self) -> Palette {
-        self.wallpapers[self.current].palette
+        let base = if self.settings.theme_mode == "custom" {
+            parse_hex_color(&self.settings.theme_color)
+                .map(palette_from_rgb)
+                .unwrap_or_else(|| self.wallpapers[self.current].palette)
+        } else {
+            self.wallpapers[self.current].palette
+        };
+        base.with_glass(self.settings.glass_opacity)
     }
 
     pub fn modal_is_none(&self) -> bool {
         matches!(self.modal, Modal::None)
     }
 
+    pub fn current_wallpaper_key(&self) -> Option<String> {
+        self.wallpapers.get(self.current).map(|w| w.key.clone())
+    }
+
+    fn compose_wallpapers(&self) -> Vec<Wallpaper> {
+        if self.settings.wallpaper_source == "custom" && !self.custom_images.is_empty() {
+            return self
+                .custom_images
+                .iter()
+                .map(|image| {
+                    let key = format!("custom:{}", image.path.display());
+                    let palette = self
+                        .palette_cache
+                        .get(&key)
+                        .copied()
+                        .unwrap_or_else(fallback_palette);
+                    let title = image
+                        .path
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .filter(|stem| !stem.is_empty())
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| image.name.clone());
+                    let palette_ready = self.palette_cache.contains_key(&key);
+                    Wallpaper {
+                        key,
+                        title,
+                        subtitle: "自定义背景".into(),
+                        path: image.path.clone(),
+                        palette,
+                        palette_ready,
+                    }
+                })
+                .collect();
+        }
+        if self.wallpaper_pack.installed_count > 0 {
+            let mut items: Vec<_> = self
+                .wallpaper_pack
+                .items
+                .iter()
+                .filter(|item| item.installed)
+                .collect();
+            items.sort_by_key(|item| item.order);
+            return items
+                .into_iter()
+                .map(|item| Wallpaper {
+                    key: format!("pack:{}", item.id),
+                    title: item.title.clone(),
+                    subtitle: item.tab.clone(),
+                    path: item.path.clone(),
+                    palette: palette_from_rgb(item.accent),
+                    palette_ready: true,
+                })
+                .collect();
+        }
+        self.builtin_wallpapers.clone()
+    }
+
+    fn rebuild_wallpaper_pool(&mut self, preferred: Option<&str>) {
+        if self.settings.wallpaper_source == "custom" && self.custom_images.is_empty() {
+            self.settings.wallpaper_source = "official".into();
+            self.settings.wallpaper = None;
+            let _ = self.settings.save();
+        }
+        let preferred = preferred
+            .map(ToString::to_string)
+            .or_else(|| self.settings.wallpaper.clone());
+        let pool = self.compose_wallpapers();
+        let current = preferred
+            .as_deref()
+            .and_then(|key| pool.iter().position(|wallpaper| wallpaper.key == key))
+            .unwrap_or(0);
+        self.wallpapers = pool;
+        self.order = (0..self.wallpapers.len()).collect();
+        self.current = current.min(self.wallpapers.len().saturating_sub(1));
+        self.order_pos = self.current;
+        self.idle_secs = 0;
+        self.settings.wallpaper = self.wallpapers.get(self.current).map(|w| w.key.clone());
+        let _ = self.settings.save();
+        self.ensure_current_palette();
+    }
+
+    fn ensure_current_palette(&mut self) {
+        let Some(wallpaper) = self.wallpapers.get(self.current) else {
+            return;
+        };
+        if wallpaper.palette_ready {
+            return;
+        }
+        let key = wallpaper.key.clone();
+        let path = wallpaper.path.clone();
+        let palette = if let Some(palette) = self.palette_cache.get(&key).copied() {
+            palette
+        } else {
+            let palette = extract_palette(&path);
+            self.palette_cache.insert(key.clone(), palette);
+            palette
+        };
+        if let Some(wallpaper) = self.wallpapers.get_mut(self.current) {
+            wallpaper.palette = palette;
+            wallpaper.palette_ready = true;
+        }
+    }
+
+    fn apply_custom_wallpaper(
+        &mut self,
+        kind: &str,
+        raw: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let resolved = wallpaper::resolve_user_path(raw);
+        let path =
+            fs::canonicalize(&resolved).map_err(|_| "找不到选择的图片或目录。".to_string())?;
+        let images = wallpaper::validate_custom(kind, &path)?;
+        let mut next = self.settings.clone();
+        next.custom_wallpaper_kind = Some(kind.to_string());
+        next.custom_wallpaper_path = Some(path.to_string_lossy().into_owned());
+        next.wallpaper_source = "custom".into();
+        next.wallpaper = None;
+        next.save()?;
+        self.settings = next;
+        self.custom_images = images;
+        self.rebuild_wallpaper_pool(None);
+        let message = if kind == "directory" {
+            format!(
+                "已选择自定义背景目录（{} 张图片）",
+                self.custom_images.len()
+            )
+        } else if let Some(image) = self.custom_images.first() {
+            format!("已选择自定义背景图片：{}", image.name)
+        } else {
+            "已选择自定义背景图片".to_string()
+        };
+        self.notify_ok(message);
+        cx.notify();
+        Ok(())
+    }
+
+    pub fn apply_custom_wallpaper_path(
+        &mut self,
+        raw: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let resolved = wallpaper::resolve_user_path(raw);
+        let path =
+            fs::canonicalize(&resolved).map_err(|_| "找不到选择的图片或目录。".to_string())?;
+        let kind = if path.is_dir() { "directory" } else { "file" };
+        self.apply_custom_wallpaper(kind, &path.to_string_lossy(), cx)
+    }
+
+    pub fn start_wallpaper_picker(&mut self, kind: &str, cx: &mut Context<Self>) {
+        if self.wallpaper_pick_busy || self.wallpaper_busy {
+            return;
+        }
+        self.wallpaper_pick_busy = true;
+        let tx = self.ui_tx.clone();
+        let kind = kind.to_string();
+        let kind_for_thread = kind.clone();
+        thread::spawn(move || {
+            let result = wallpaper::pick_dialog(&kind_for_thread);
+            let _ = tx.send(UiMessage::WallpaperPicked { kind, result });
+        });
+        cx.notify();
+    }
+
+    pub fn open_wallpaper_manager(&mut self, cx: &mut Context<Self>) {
+        self.modal = Modal::Wallpaper;
+        cx.notify();
+    }
+
+    pub fn open_font_picker(&mut self, target: FontTarget, window: &mut Window, cx: &mut Context<Self>) {
+        if self.system_fonts.is_empty() {
+            self.system_fonts = load_system_fonts();
+        }
+        self.font_search.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+        self.open_modal(Modal::FontPicker(target), cx);
+    }
+
+    pub fn select_font(&mut self, target: FontTarget, family: String, cx: &mut Context<Self>) {
+        match target {
+            FontTarget::Ui => self.settings.ui_font = family,
+            FontTarget::Data => self.settings.data_font = family,
+        }
+        sync_fonts(&self.settings);
+        match self.settings.save() {
+            Ok(()) => self.notify_ok("字体已更新"),
+            Err(error) => self.notify_error(error),
+        }
+        self.modal = Modal::None;
+        cx.notify();
+    }
+
+    pub fn open_theme_color_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self.settings.theme_color.clone();
+        self.text_input.update(cx, |input, cx| {
+            input.set_value(value, window, cx);
+            input.focus(window, cx);
+        });
+        self.open_modal(Modal::EditThemeColor, cx);
+    }
+
+    pub fn save_theme_color(&mut self, cx: &mut Context<Self>) {
+        let raw = self.text_input.read(cx).value().trim().to_string();
+        let Some(rgb) = parse_hex_color(&raw) else {
+            self.notify_error("请输入有效的十六进制颜色，例如 #7FE0E6");
+            cx.notify();
+            return;
+        };
+        self.apply_theme_color(rgb, cx);
+        self.modal = Modal::None;
+        cx.notify();
+    }
+
+    pub fn apply_theme_color(&mut self, rgb: [u8; 3], cx: &mut Context<Self>) {
+        let hex = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+        self.settings.theme_mode = "custom".into();
+        self.settings.theme_color = hex;
+        if let Err(error) = self.settings.save() {
+            self.notify_error(error);
+        } else {
+            self.notify_ok("主题色已更新");
+        }
+        cx.notify();
+    }
+
+    pub fn open_backend_manager(&mut self, cx: &mut Context<Self>) {
+        self.open_modal(Modal::Backend, cx);
+        if self.backend.is_some() && self.update_check.is_none() && !self.update_check_busy {
+            self.check_updates(cx);
+        }
+    }
+
+    pub fn open_github(&mut self, cx: &mut Context<Self>) {
+        if let Err(error) = std::process::Command::new("xdg-open")
+            .arg("https://github.com/timetetng/wutheringwaves-cli-manager")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            self.notify_error(format!("无法打开 ww-manager 的 GitHub 项目：{error}"));
+        }
+        cx.notify();
+    }
+
+    pub fn start_tool_update(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.backend.clone() else {
+            self.notify_error("ww-manager 后端未连接");
+            cx.notify();
+            return;
+        };
+        if self.tool_updating {
+            return;
+        }
+        self.tool_updating = true;
+        let tx = self.ui_tx.clone();
+        thread::spawn(move || {
+            let result = client.update();
+            let _ = tx.send(UiMessage::ToolUpdate(result));
+        });
+        cx.notify();
+    }
+
+    pub fn open_wallpaper_path_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self
+            .settings
+            .custom_wallpaper_path
+            .clone()
+            .unwrap_or_default();
+        self.text_input.update(cx, |input, cx| {
+            input.set_value(value, window, cx);
+            input.focus(window, cx);
+        });
+        self.modal = Modal::WallpaperPath;
+        cx.notify();
+    }
+
+    pub fn save_wallpaper_path(&mut self, cx: &mut Context<Self>) {
+        let raw = self.text_input.read(cx).value().trim().to_string();
+        if raw.is_empty() {
+            self.notify_error("请输入本地图片或目录路径");
+            cx.notify();
+            return;
+        }
+        match self.apply_custom_wallpaper_path(&raw, cx) {
+            Ok(()) => {
+                self.modal = Modal::Wallpaper;
+            }
+            Err(error) => self.notify_error(error),
+        }
+        cx.notify();
+    }
+
+    pub fn set_wallpaper_source(&mut self, source: &str, cx: &mut Context<Self>) {
+        let images = if source == "custom" {
+            let images = wallpaper::collect_custom_images(
+                self.settings.custom_wallpaper_kind.as_deref(),
+                self.settings.custom_wallpaper_path.as_deref(),
+            );
+            if images.is_empty() {
+                self.notify_error("还没有选择自定义背景的目录或图片");
+                cx.notify();
+                return;
+            }
+            images
+        } else {
+            Vec::new()
+        };
+        let mut next = self.settings.clone();
+        next.wallpaper_source = source.to_string();
+        next.wallpaper = None;
+        if let Err(error) = next.save() {
+            self.notify_error(error);
+            cx.notify();
+            return;
+        }
+        self.settings = next;
+        if source == "custom" {
+            self.custom_images = images;
+        }
+        self.rebuild_wallpaper_pool(None);
+        cx.notify();
+    }
+
+    pub fn clear_custom_wallpaper(&mut self, cx: &mut Context<Self>) {
+        let mut next = self.settings.clone();
+        next.wallpaper_source = "official".into();
+        next.custom_wallpaper_kind = None;
+        next.custom_wallpaper_path = None;
+        next.wallpaper = None;
+        if let Err(error) = next.save() {
+            self.notify_error(error);
+            cx.notify();
+            return;
+        }
+        self.settings = next;
+        self.custom_images.clear();
+        self.rebuild_wallpaper_pool(None);
+        self.notify_ok("已清除自定义背景");
+        cx.notify();
+    }
+
+    pub fn start_wallpaper_fetch(&mut self, cx: &mut Context<Self>) {
+        if self.wallpaper_busy {
+            return;
+        }
+        self.wallpaper_busy = true;
+        self.wallpaper_progress = None;
+        self.wallpaper_cancel.store(false, Ordering::SeqCst);
+        let tx = self.ui_tx.clone();
+        let progress_tx = self.ui_tx.clone();
+        let log_tx = self.ui_tx.clone();
+        let cancel = self.wallpaper_cancel.clone();
+        thread::spawn(move || {
+            let result = wallpaper::fetch_pack(
+                cancel.as_ref(),
+                |progress| {
+                    let _ = progress_tx.send(UiMessage::WallpaperProgress(progress));
+                },
+                |level, message| {
+                    let _ = log_tx.send(UiMessage::WallpaperLog { level, message });
+                },
+            );
+            let _ = tx.send(UiMessage::WallpaperFetch(result));
+        });
+        cx.notify();
+    }
+
+    pub fn remove_wallpaper_pack(&mut self, cx: &mut Context<Self>) {
+        if self.wallpaper_busy {
+            return;
+        }
+        self.wallpaper_busy = true;
+        self.wallpaper_progress = None;
+        let tx = self.ui_tx.clone();
+        thread::spawn(move || {
+            let result = wallpaper::remove_pack();
+            let _ = tx.send(UiMessage::WallpaperRemoved(result));
+        });
+        cx.notify();
+    }
+
+    pub fn push_log(&mut self, source: &'static str, _level: &str, message: impl Into<String>) {
+        let message = message.into();
+        let message = message.trim();
+        if message.is_empty() {
+            return;
+        }
+        self.last_log = Some(message.to_string());
+        self.logs.push_back(LogLine {
+            source,
+            message: message.to_string(),
+        });
+        while self.logs.len() > 240 {
+            self.logs.pop_front();
+        }
+    }
+
+    pub fn cancel_available(&self) -> bool {
+        self.wallpaper_busy
+            || (self.backend.is_some()
+                && (self.game_job.is_some()
+                    || self.checkout_busy
+                    || self.tier_busy.is_some()
+                    || self.incremental_busy.is_some()))
+    }
+
+    pub fn request_cancel(&mut self, cx: &mut Context<Self>) {
+        if self.cancel_requested {
+            return;
+        }
+        if self.wallpaper_busy {
+            self.cancel_requested = true;
+            self.wallpaper_cancel.store(true, Ordering::SeqCst);
+            self.push_log("launcher", "info", "正在请求取消拉取壁纸包…");
+            cx.notify();
+            return;
+        }
+        let Some(client) = self.backend.clone() else {
+            return;
+        };
+        self.cancel_requested = true;
+        self.push_log("launcher", "info", "正在请求取消当前任务…");
+        let tx = self.ui_tx.clone();
+        thread::spawn(move || {
+            let result = client.cancel();
+            let _ = tx.send(UiMessage::Cancel(result));
+        });
+        cx.notify();
+    }
+
     pub fn wave_active(&self) -> bool {
-        self.wave_motion_allowed() && (self.progress.is_some() || self.setup_running)
+        self.wave_motion_allowed()
+            && (self.progress.is_some() || self.setup_running || self.wallpaper_busy)
     }
 
     pub fn wave_motion_allowed(&self) -> bool {
         self.settings.wave_motion && !self.settings.reduce_motion
+    }
+
+    pub fn progress_style(&self) -> ProgressStyle {
+        if self.settings.progress_style == "water" {
+            ProgressStyle::WaterFill
+        } else {
+            ProgressStyle::MaterialLine
+        }
+    }
+
+    pub fn effective_progress(&self) -> Option<ProgressView> {
+        if let Some(progress) = &self.progress {
+            return Some(progress.clone());
+        }
+        self.setup_running
+            .then(|| ProgressView::indeterminate("安装 Linux 运行环境"))
+    }
+
+    pub fn clear_progress(&mut self) {
+        self.progress = None;
+        self.progress_tasks.clear();
+        self.progress_seen_overall = false;
+        self.progress_seq = 0;
+    }
+
+    fn pick_progress(&self) -> Option<ProgressView> {
+        if self.progress_seen_overall {
+            return self
+                .progress_tasks
+                .values()
+                .filter(|task| task.is_overall())
+                .max_by_key(|task| task.seq)
+                .cloned();
+        }
+        self.progress_tasks
+            .values()
+            .filter(|task| !task.is_stage_group())
+            .max_by(|a, b| {
+                a.total
+                    .unwrap_or(-1.0)
+                    .total_cmp(&b.total.unwrap_or(-1.0))
+                    .then_with(|| a.seq.cmp(&b.seq))
+            })
+            .cloned()
     }
 
     pub fn step_wallpaper(&mut self, step: isize) {
@@ -404,20 +1348,12 @@ impl LauncherView {
             }
         }
         self.current = self.order[self.order_pos];
-        self.settings.wallpaper = Some(self.wallpapers[self.current].key.to_string());
         self.idle_secs = 0;
+        self.settings.wallpaper = self.current_wallpaper_key();
         let _ = self.settings.save();
+        self.ensure_current_palette();
     }
 
-    pub fn select_wallpaper(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < self.wallpapers.len() {
-            self.current = index;
-            self.settings.wallpaper = Some(self.wallpapers[index].key.to_string());
-            self.idle_secs = 0;
-            let _ = self.settings.save();
-            cx.notify();
-        }
-    }
 
     pub fn set_toast(&mut self, message: impl Into<String>, kind: ToastKind) {
         self.toast_seq += 1;
@@ -465,7 +1401,30 @@ impl LauncherView {
     }
 
     pub fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
+        let previous = self.page;
+        let animate =
+            previous != page && self.settings.tab_animation && !self.settings.reduce_motion;
         self.page = page;
+        if animate {
+            self.previous_page = Some(previous);
+            self.page_anim_seq += 1;
+            let seq = self.page_anim_seq;
+            let timeout = motion::page_timeout_ms(self.settings.tab_animation_speed);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(timeout))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.page_anim_seq == seq {
+                        this.previous_page = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        } else {
+            self.previous_page = None;
+        }
         self.tier_open = false;
         match page {
             Page::Home => self.refresh_status(cx),
@@ -477,6 +1436,49 @@ impl LauncherView {
             Page::Settings => self.refresh_config(cx),
         }
         cx.notify();
+    }
+
+    pub fn select_settings_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        if self.settings_tab == tab {
+            return;
+        }
+        let previous = self.settings_tab;
+        let animate = self.settings.tab_animation && !self.settings.reduce_motion;
+        self.settings_tab = tab;
+        if animate {
+            self.previous_settings_tab = Some(previous);
+            self.settings_tab_anim_seq += 1;
+            let seq = self.settings_tab_anim_seq;
+            let timeout = motion::page_timeout_ms(self.settings.tab_animation_speed);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(timeout))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.settings_tab_anim_seq == seq {
+                        this.previous_settings_tab = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        } else {
+            self.previous_settings_tab = None;
+        }
+        cx.notify();
+    }
+
+    pub fn progress_title(&self, progress: &ProgressView) -> String {
+        if progress.label == "Total Download" {
+            if let Some(job) = &self.game_job {
+                return job.clone();
+            }
+            if self.setup_running {
+                return "正在安装 Linux 运行环境".into();
+            }
+            return "下载进度".into();
+        }
+        progress.label.clone()
     }
 
     pub fn refresh_status(&mut self, cx: &mut Context<Self>) {
@@ -491,6 +1493,126 @@ impl LauncherView {
         }
         self.status_busy = true;
         spawn_status(client, self.ui_tx.clone(), self.effective_path());
+        cx.notify();
+    }
+
+    pub fn check_updates(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.backend.clone() else {
+            return;
+        };
+        if self.update_check_busy {
+            return;
+        }
+        self.update_check_busy = true;
+        self.last_update_check = Some(Instant::now());
+        let path = self.effective_path();
+        let tx = self.ui_tx.clone();
+        thread::spawn(move || {
+            let result = client.check_updates(path.as_deref());
+            let _ = tx.send(UiMessage::UpdateCheck(result));
+        });
+        cx.notify();
+    }
+
+    pub fn check_updates_manual(&mut self, cx: &mut Context<Self>) {
+        if self.backend.is_none() {
+            self.notify_error("ww-manager 后端未连接");
+            cx.notify();
+            return;
+        }
+        if self.update_check_busy {
+            return;
+        }
+        self.manual_update_check = true;
+        self.check_updates(cx);
+    }
+
+    pub(crate) fn game_update_should_apply(&self) -> bool {
+        let Some(check) = &self.update_check else {
+            return false;
+        };
+        if !check.game_update_predownload {
+            return true;
+        }
+        check.maintenance_end.is_some_and(|end| unix_now() >= end)
+    }
+
+    pub(crate) fn game_update_offer(&self) -> Option<(String, String)> {
+        let check = self.update_check.as_ref()?;
+        if !check.game_update_available {
+            return None;
+        }
+        let version = check
+            .game_latest_version
+            .clone()
+            .unwrap_or_else(|| "新版本".into());
+        let apply_now = self.game_update_should_apply();
+        let hint = if check.game_update_cached {
+            if apply_now {
+                "已合并，点击应用"
+            } else {
+                "已合并，待维护结束"
+            }
+        } else if apply_now {
+            "点击下载并更新"
+        } else {
+            "下载合并，维护后应用"
+        };
+        Some((version, hint.to_string()))
+    }
+
+    pub fn start_game_update(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.backend.clone() else {
+            self.notify_error("ww-manager 后端未连接");
+            cx.notify();
+            return;
+        };
+        let Some(path) = self.path_required() else {
+            cx.notify();
+            return;
+        };
+        if self.incremental_busy.is_some() || self.game_job.is_some() {
+            return;
+        }
+        let Some(check) = self.update_check.clone() else {
+            self.check_updates(cx);
+            return;
+        };
+        if !check.game_update_available {
+            return;
+        }
+        let apply_now = self.game_update_should_apply();
+        if check.game_update_cached && !apply_now {
+            self.notify_ok("更新包已合并，等待维护结束后再点击应用");
+            cx.notify();
+            return;
+        }
+        let skip_download = check.game_update_cached;
+        let action = if skip_download {
+            "apply".to_string()
+        } else if apply_now {
+            "update".to_string()
+        } else {
+            "download".to_string()
+        };
+        self.incremental_busy = Some(action.clone());
+        let tx = self.ui_tx.clone();
+        thread::spawn(move || {
+            let result = if skip_download {
+                client.incremental(&path, "apply", false, None, true)
+            } else {
+                client
+                    .incremental(&path, "download", false, None, false)
+                    .and_then(|value| {
+                        if apply_now {
+                            client.incremental(&path, "apply", false, None, true)
+                        } else {
+                            Ok(value)
+                        }
+                    })
+            };
+            let _ = tx.send(UiMessage::Incremental { action, result });
+        });
         cx.notify();
     }
 
@@ -527,19 +1649,9 @@ impl LauncherView {
     }
 
     pub fn refresh_setup(&mut self, cx: &mut Context<Self>) {
-        let Some(client) = self.backend.clone() else {
-            return;
-        };
-        if self.setup_busy {
-            return;
-        }
-        self.setup_busy = true;
-        let tx = self.ui_tx.clone();
         let path = self.effective_path();
-        thread::spawn(move || {
-            let result = client.setup_check(path.as_deref());
-            let _ = tx.send(UiMessage::SetupCheck(result));
-        });
+        self.setup = Some(runtime::status(&self.settings, path.as_deref()));
+        self.setup_busy = false;
         cx.notify();
     }
 
@@ -594,58 +1706,81 @@ impl LauncherView {
             let active = status.server.as_deref();
             let target = self.servers[index].key;
             if active != Some(target) {
-                self.open_modal(
-                    Modal::Confirm(ConfirmDialog {
-                        title: "切换服务器".into(),
-                        message: format!(
-                            "将尝试把游戏切换到{}。可能需要下载差分资源，请确认已了解 ww-manager 的提示。",
-                            self.servers[index].name
-                        ),
-                        confirm_label: "开始切换".into(),
-                        danger: true,
-                        action: ConfirmAction::Checkout(target.to_string()),
-                    }),
-                    cx,
-                );
+                if self.settings.skip_server_switch_confirm {
+                    self.confirm_action(ConfirmAction::Checkout(target.to_string()), cx);
+                } else {
+                    self.confirm_remember = false;
+                    self.open_modal(
+                        Modal::Confirm(ConfirmDialog {
+                            title: "切换服务器".into(),
+                            message: format!(
+                                "将尝试把游戏切换到{}。可能需要下载差分资源，请确认已了解 ww-manager 的提示。",
+                                self.servers[index].name
+                            ),
+                            confirm_label: "开始切换".into(),
+                            danger: true,
+                            action: ConfirmAction::Checkout(target.to_string()),
+                        }),
+                        cx,
+                    );
+                }
             }
         }
         cx.notify();
     }
 
-    pub fn select_tier_preview(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.tier_index = index;
-        self.tier_open = false;
-        cx.notify();
+
+    pub fn ask_stop_game(&mut self, cx: &mut Context<Self>) {
+        if !self.game_running || self.stopping_game {
+            return;
+        }
+        self.open_modal(
+            Modal::Confirm(ConfirmDialog {
+                title: "关闭游戏".into(),
+                message: "将关闭鸣潮及其后台辅助进程（SDK、平台组件和运行环境服务）。未保存的游戏进度可能丢失。".into(),
+                confirm_label: "关闭游戏".into(),
+                danger: true,
+                action: ConfirmAction::StopGame,
+            }),
+            cx,
+        );
     }
 
     pub fn launch_game(&mut self, cx: &mut Context<Self>) {
-        if self.launching {
+        if self.launching || self.stopping_game {
             return;
         }
-        let Some(client) = self.backend.clone() else {
-            self.notify_error("ww-manager 后端未连接");
-            cx.notify();
+        if self.game_running {
+            self.ask_stop_game(cx);
             return;
-        };
+        }
         let Some(path) = self.path_required() else {
             cx.notify();
             return;
         };
+        let settings = self.settings.clone();
+        let tier = self
+            .status
+            .as_ref()
+            .and_then(|status| status.active_tier.clone())
+            .or_else(|| {
+                self.resources.as_ref().and_then(|rows| {
+                    rows.iter()
+                        .find(|row| row.installed())
+                        .map(|row| row.tier.to_ascii_lowercase())
+                })
+            });
         self.launching = true;
+        self.game_launch_started = Some(Instant::now());
         let tx = self.ui_tx.clone();
         thread::spawn(move || {
-            let result = client.launch(&path);
+            let result = runtime::launch(&settings, &path, tier.as_deref());
             let _ = tx.send(UiMessage::Launch(result));
         });
         cx.notify();
     }
 
     pub fn start_setup(&mut self, cx: &mut Context<Self>) {
-        let Some(client) = self.backend.clone() else {
-            self.notify_error("ww-manager 后端未连接");
-            cx.notify();
-            return;
-        };
         let Some(path) = self.path_required() else {
             cx.notify();
             return;
@@ -655,9 +1790,19 @@ impl LauncherView {
         }
         self.setup_running = true;
         self.modal = Modal::None;
+        self.last_log = Some("准备安装 Linux 运行环境".into());
         let tx = self.ui_tx.clone();
+        let log_tx = self.ui_tx.clone();
+        let settings = self.settings.clone();
         thread::spawn(move || {
-            let result = client.setup_run(&path, true, false, false, false, None);
+            let mut log = |line: String| {
+                let _ = log_tx.send(UiMessage::RuntimeLog(line));
+            };
+            let options = SetupOptions {
+                yes: true,
+                ..SetupOptions::default()
+            };
+            let result = runtime::setup_linux(&settings, &path, &options, &mut log);
             let _ = tx.send(UiMessage::SetupDone(result));
         });
         cx.notify();
@@ -756,7 +1901,7 @@ impl LauncherView {
         self.open_modal(
             Modal::Confirm(ConfirmDialog {
                 title: "安装 Linux 运行环境".into(),
-                message: "将调用 ww-manager 的 setup_linux 脚本，可能安装 Wine/Proton 等依赖并修改用户目录下的环境。脚本输出会显示在底部状态栏。".into(),
+                message: "将由启动器直接下载并校验 dwproton、初始化 prefix 并配置 DXVK/VKD3D/字体。需要 curl、tar、sha512sum 等系统工具；不会自动调用 sudo 或系统包管理器。日志会显示在底部状态栏。".into(),
                 confirm_label: "开始安装".into(),
                 danger: true,
                 action: ConfirmAction::SetupRun,
@@ -867,19 +2012,32 @@ impl LauncherView {
         cx.notify();
     }
 
-    pub fn reset_app_settings(&mut self, cx: &mut Context<Self>) {
+    pub fn reset_app_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let game_dir = self.settings.game_dir.clone();
         self.settings = AppSettings::default();
         self.settings.game_dir = game_dir;
-        self.current = 0;
-        self.order = (0..self.wallpapers.len()).collect();
-        self.order_pos = 0;
+        let defaults = [
+            (self.slider_brightness.clone(), self.settings.background_brightness as f32),
+            (self.slider_blur.clone(), self.settings.background_blur as f32),
+            (self.slider_glass.clone(), self.settings.glass_opacity as f32),
+            (self.slider_speed.clone(), self.settings.tab_animation_speed as f32),
+        ];
+        for (state, value) in defaults {
+            state.update(cx, |state, cx| {
+                state.set_value(SliderValue::Single(value), window, cx);
+            });
+        }
+        self.custom_images.clear();
+        self.palette_cache.clear();
         self.idle_secs = 0;
         self.paused = false;
+        sync_fonts(&self.settings);
         match self.settings.save() {
             Ok(()) => self.notify_ok("已恢复默认应用设置"),
             Err(error) => self.notify_error(error),
         }
+        self.rebuild_wallpaper_pool(None);
+        self.refresh_setup(cx);
         cx.notify();
     }
 
@@ -910,6 +2068,72 @@ impl LauncherView {
             input.focus(window, cx);
         });
         self.open_modal(Modal::EditGameDir, cx);
+    }
+
+    pub fn open_meta_editor(
+        &mut self,
+        field: MetaField,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let value = field.value(&self.settings);
+        self.text_input.update(cx, |input, cx| {
+            input.set_value(value, window, cx);
+            input.focus(window, cx);
+        });
+        self.open_modal(Modal::EditMeta(field), cx);
+    }
+
+    pub fn save_meta_edit(
+        &mut self,
+        field: MetaField,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let raw = self.text_input.read(cx).value().trim().to_string();
+        if field == MetaField::EnvVars
+            && let Err(error) = runtime::parse_env_vars(&raw)
+        {
+            self.notify_error(error);
+            cx.notify();
+            return;
+        }
+        if field == MetaField::Resolution
+            && let Err(error) = runtime::parse_resolution(&raw)
+        {
+            self.notify_error(error);
+            cx.notify();
+            return;
+        }
+        match field {
+            MetaField::LaunchCommand => self.settings.launch_command = raw,
+            MetaField::ProtonVersion => {
+                self.settings.proton_version = if raw.is_empty() { "latest".into() } else { raw };
+            }
+            MetaField::ProtonDir => self.settings.proton_dir = raw,
+            MetaField::PrefixPath => self.settings.prefix_path = raw,
+            MetaField::EnvVars => self.settings.env_vars = raw,
+            MetaField::Resolution => self.settings.resolution = raw,
+            MetaField::ExtraArgs => self.settings.extra_args = raw,
+        }
+        match self.settings.save() {
+            Ok(()) => {
+                self.notify_ok(format!("已保存{}", field.title()));
+                self.modal = Modal::None;
+                self.refresh_setup(cx);
+            }
+            Err(error) => self.notify_error(error),
+        }
+        cx.notify();
+    }
+
+    pub fn set_setting(&mut self, cx: &mut Context<Self>, update: impl FnOnce(&mut AppSettings)) {
+        update(&mut self.settings);
+        match self.settings.save() {
+            Ok(()) => self.refresh_setup(cx),
+            Err(error) => self.notify_error(error),
+        }
+        cx.notify();
     }
 
     pub fn save_game_dir(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -986,7 +2210,7 @@ impl LauncherView {
             .unwrap_or("官服");
         let tier = TIER_LABELS
             .get(self.download_tier)
-            .map(|(key, _, _)| (*key).to_string())
+            .map(|(key, _)| (*key).to_string())
             .unwrap_or_else(|| "HD".into());
         self.open_modal(
             Modal::Confirm(ConfirmDialog {
@@ -1044,56 +2268,19 @@ impl LauncherView {
         cx.notify();
     }
 
-    pub fn ask_incremental(&mut self, action: &str, cx: &mut Context<Self>) {
-        let (title, message, confirm_label, danger) = if action == "apply" {
-            (
-                "应用增量更新",
-                "将把已预下载的增量补丁应用到游戏目录，过程中可能替换大量文件。请确认当前没有运行游戏，并已了解 ww-manager 的提示。",
-                "确认应用",
-                true,
-            )
-        } else {
-            (
-                "预下载更新包",
-                "将检查并预下载下一次版本更新所需的增量补丁，可能需要数 GB 磁盘空间和较长时间。",
-                "开始预下载",
-                false,
-            )
-        };
-        self.open_modal(
-            Modal::Confirm(ConfirmDialog {
-                title: title.into(),
-                message: message.into(),
-                confirm_label: confirm_label.into(),
-                danger,
-                action: ConfirmAction::Incremental(action.to_string()),
-            }),
-            cx,
-        );
-    }
-
-    pub fn ask_update_tool(&mut self, cx: &mut Context<Self>) {
-        self.open_modal(
-            Modal::Confirm(ConfirmDialog {
-                title: "更新 ww-manager".into(),
-                message: "将调用 ww-manager 自带更新逻辑（源码仓库、AUR 或 uv 工具）。更新期间请保持网络连接，完成后启动器会自动重连后端。".into(),
-                confirm_label: "开始更新".into(),
-                danger: false,
-                action: ConfirmAction::UpdateTool,
-            }),
-            cx,
-        );
-    }
 
     pub fn reconnect_backend(&mut self, cx: &mut Context<Self>) {
         self.backend = None;
         self.status = None;
         self.config = None;
         self.resources = None;
-        self.setup = None;
         self.clean_categories = None;
+        self.update_check = None;
+        self.update_check_busy = false;
+        self.manual_update_check = false;
+        self.last_update_check = None;
         self.selected_clean.clear();
-        self.progress = None;
+        self.clear_progress();
         self.backend_error = None;
         match BackendClient::spawn(BackendConfig::default()) {
             Ok(client) => {
@@ -1102,6 +2289,7 @@ impl LauncherView {
                 self.refresh_status(cx);
                 self.refresh_config(cx);
                 self.refresh_setup(cx);
+                self.check_updates(cx);
                 match self.page {
                     Page::Install => {
                         self.refresh_resources(cx);
@@ -1111,8 +2299,10 @@ impl LauncherView {
                 }
             }
             Err(error) => {
+                let message = format!("重新连接 ww-manager 失败：{error}");
                 self.backend_error = Some(error.to_string());
-                self.notify_error(format!("重新连接 ww-manager 失败：{error}"));
+                self.push_log("ww-manager", "error", message.clone());
+                self.notify_error(message);
             }
         }
         cx.notify();
@@ -1194,6 +2384,12 @@ impl LauncherView {
                 if self.checkout_busy {
                     return;
                 }
+                if self.confirm_remember && !self.settings.skip_server_switch_confirm {
+                    self.settings.skip_server_switch_confirm = true;
+                    if let Err(error) = self.settings.save() {
+                        self.notify_error(error);
+                    }
+                }
                 self.modal = Modal::None;
                 self.checkout_busy = true;
                 let tx = self.ui_tx.clone();
@@ -1211,43 +2407,22 @@ impl LauncherView {
                     cx,
                 );
             }
-            ConfirmAction::Incremental(action) => {
-                self.modal = Modal::None;
-                let Some(client) = self.backend.clone() else {
-                    self.notify_error("ww-manager 后端未连接");
-                    cx.notify();
-                    return;
-                };
+            ConfirmAction::StopGame => {
                 let Some(path) = self.path_required() else {
+                    self.modal = Modal::None;
                     cx.notify();
                     return;
                 };
-                if self.incremental_busy.is_some() {
+                if self.stopping_game {
                     return;
                 }
-                self.incremental_busy = Some(action.clone());
-                let tx = self.ui_tx.clone();
-                thread::spawn(move || {
-                    let result = client.incremental(&path, &action, false, None, action == "apply");
-                    let _ = tx.send(UiMessage::Incremental { action, result });
-                });
-                cx.notify();
-            }
-            ConfirmAction::UpdateTool => {
                 self.modal = Modal::None;
-                let Some(client) = self.backend.clone() else {
-                    self.notify_error("ww-manager 后端未连接");
-                    cx.notify();
-                    return;
-                };
-                if self.tool_updating {
-                    return;
-                }
-                self.tool_updating = true;
+                self.stopping_game = true;
+                let settings = self.settings.clone();
                 let tx = self.ui_tx.clone();
                 thread::spawn(move || {
-                    let result = client.update();
-                    let _ = tx.send(UiMessage::ToolUpdate(result));
+                    let result = runtime::stop_game(&path, &settings);
+                    let _ = tx.send(UiMessage::GameStop(result));
                 });
                 cx.notify();
             }
@@ -1260,7 +2435,18 @@ impl LauncherView {
                 self.status_busy = false;
                 match result {
                     Ok(value) => match RealStatus::from_value(&value) {
-                        Ok(status) => {
+                        Ok(mut status) => {
+                            if let Some(check) = &self.update_check {
+                                if check.tool_update_available {
+                                    status.update_available = true;
+                                }
+                                if check.latest_tool_version.is_some() {
+                                    status.latest_tool_version = check.latest_tool_version.clone();
+                                }
+                                if status.tool_version.is_none() {
+                                    status.tool_version = check.tool_version.clone();
+                                }
+                            }
                             if let Some(key) = status.server.as_deref()
                                 && let Some(index) =
                                     self.servers.iter().position(|server| server.key == key)
@@ -1300,6 +2486,7 @@ impl LauncherView {
                     Ok(value) => match ConfigSnapshot::from_value(&value) {
                         Ok(snapshot) => {
                             self.config = Some(snapshot);
+                            self.refresh_setup(cx);
                             if self.effective_path().is_some() {
                                 if self.resources.is_none() {
                                     self.refresh_resources(cx);
@@ -1327,16 +2514,6 @@ impl LauncherView {
                         }
                         self.notify_error_from(&error);
                     }
-                }
-            }
-            UiMessage::SetupCheck(result) => {
-                self.setup_busy = false;
-                match result {
-                    Ok(value) => match SetupStatus::from_value(&value) {
-                        Ok(status) => self.setup = Some(status),
-                        Err(error) => self.notify_error(error),
-                    },
-                    Err(error) => self.notify_error_from(&error),
                 }
             }
             UiMessage::Clean(result) => {
@@ -1374,28 +2551,100 @@ impl LauncherView {
                 self.refresh_clean(cx);
                 self.refresh_status(cx);
             }
+            UiMessage::RuntimeLog(line) => {
+                self.push_log("runtime", "info", line);
+            }
+            UiMessage::GameLog(line) => {
+                if !game_log_is_noise(&line) {
+                    self.push_log("game", "info", line);
+                }
+            }
+            UiMessage::Cancel(result) => match result {
+                Ok(value) => {
+                    let cancelled = value
+                        .get("cancelled")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    if cancelled {
+                        self.push_log("launcher", "info", "已请求取消，等待后端停止任务…");
+                    } else {
+                        self.cancel_requested = false;
+                        self.push_log("launcher", "info", "当前没有正在执行的可取消任务");
+                    }
+                }
+                Err(error) => {
+                    self.cancel_requested = false;
+                    self.push_log("launcher", "error", format!("取消失败：{error}"));
+                }
+            },
             UiMessage::SetupDone(result) => {
                 self.setup_running = false;
-                self.progress = None;
+                self.clear_progress();
                 match result {
-                    Ok(_) => self.notify_ok("Linux 运行环境安装完成"),
-                    Err(error) => self.notify_error_from(&error),
+                    Ok(outcome) => {
+                        if let Some(version) = &outcome.proton_version {
+                            let proton_dir = outcome
+                                .proton_dir
+                                .as_ref()
+                                .map(|path| path.display().to_string())
+                                .unwrap_or_default();
+                            self.last_log = Some(format!(
+                                "dwproton {version} 已就绪：{proton_dir} · prefix {}",
+                                outcome.prefix_dir.display()
+                            ));
+                        }
+                        self.notify_ok("Linux 运行环境安装完成");
+                    }
+                    Err(error) => {
+                        self.last_log = Some(error.clone());
+                        self.notify_error(error);
+                    }
                 }
                 self.refresh_setup(cx);
                 self.refresh_config(cx);
                 self.refresh_status(cx);
                 self.refresh_resources(cx);
             }
-            UiMessage::Launch(result) => {
-                self.launching = false;
+            UiMessage::Launch(result) => match result {
+                Ok(info) => {
+                    self.launching = true;
+                    self.game_launch_started = Some(Instant::now());
+                    self.push_log(
+                        "launcher",
+                        "info",
+                        format!(
+                            "游戏已启动（PID {}，{}：{}，档位 {}，目录 {}，日志 {}）",
+                            info.pid,
+                            info.mode,
+                            info.program,
+                            info.tier.as_deref().unwrap_or("未设置"),
+                            info.game_dir.display(),
+                            info.log_path.display()
+                        ),
+                    );
+                    spawn_game_log_tail(info.log_path.clone(), info.pid, self.ui_tx.clone());
+                    self.notify_ok("正在启动游戏");
+                }
+                Err(error) => {
+                    self.launching = false;
+                    self.game_launch_started = None;
+                    self.push_log("launcher", "error", error.clone());
+                    self.notify_error(error);
+                }
+            },
+            UiMessage::GameStop(result) => {
+                self.stopping_game = false;
                 match result {
-                    Ok(_) => self.notify_ok("已通过 run_ww 启动游戏"),
+                    Ok(count) => {
+                        self.game_running = false;
+                        self.launching = false;
+                        self.game_launch_started = None;
+                        self.push_log("launcher", "info", format!("已关闭游戏进程（{count} 个）"));
+                        self.notify_ok(format!("已关闭游戏进程（{count} 个）"));
+                    }
                     Err(error) => {
-                        let code = crate::model::error_code(&error);
-                        self.notify_error_from(&error);
-                        if code == Some("runtime_not_found") || code == Some("game_path_missing") {
-                            self.navigate(Page::Install, cx);
-                        }
+                        self.push_log("launcher", "error", error.clone());
+                        self.notify_error(error);
                     }
                 }
             }
@@ -1421,19 +2670,106 @@ impl LauncherView {
                 self.refresh_config(cx);
                 self.refresh_status(cx);
             }
+            UiMessage::UpdateCheck(result) => {
+                self.update_check_busy = false;
+                let manual = std::mem::take(&mut self.manual_update_check);
+                let mut feedback: Option<(bool, String)> = None;
+                match result {
+                    Ok(value) => match UpdateCheck::from_value(&value) {
+                        Ok(check) => {
+                            if let Some(status) = self.status.as_mut() {
+                                if let Some(version) = &check.tool_version {
+                                    status.tool_version = Some(version.clone());
+                                }
+                                if let Some(version) = &check.latest_tool_version {
+                                    status.latest_tool_version = Some(version.clone());
+                                }
+                                status.update_available = check.tool_update_available;
+                            }
+                            if check.game_update_available {
+                                if let Some(version) = &check.game_latest_version {
+                                    self.push_log(
+                                        "ww-manager",
+                                        "info",
+                                        format!("检测到游戏更新版本 {version}"),
+                                    );
+                                }
+                            }
+                            if manual {
+                                feedback = Some(if check.game_update_available {
+                                    (
+                                        true,
+                                        format!(
+                                            "发现游戏新版本 {}",
+                                            check
+                                                .game_latest_version
+                                                .as_deref()
+                                                .unwrap_or("新版本")
+                                        ),
+                                    )
+                                } else if check.tool_update_available {
+                                    (
+                                        true,
+                                        format!(
+                                            "ww-manager 可更新至 {}",
+                                            check
+                                                .latest_tool_version
+                                                .as_deref()
+                                                .unwrap_or("新版本")
+                                        ),
+                                    )
+                                } else {
+                                    (true, "已是最新版本".to_string())
+                                });
+                            }
+                            self.update_check = Some(check);
+                        }
+                        Err(error) => {
+                            self.push_log(
+                                "ww-manager",
+                                "warning",
+                                format!("更新检查响应异常：{error}"),
+                            );
+                            if manual {
+                                feedback = Some((false, format!("检查更新失败：{error}")));
+                            }
+                        }
+                    },
+                    Err(error) => {
+                        self.push_log(
+                            "ww-manager",
+                            "warning",
+                            format!("检查更新失败：{}", friendly_error(&error)),
+                        );
+                        if manual {
+                            feedback =
+                                Some((false, format!("检查更新失败：{}", friendly_error(&error))));
+                        }
+                    }
+                }
+                if let Some((ok, message)) = feedback {
+                    if ok {
+                        self.notify_ok(message);
+                    } else {
+                        self.notify_error(message);
+                    }
+                }
+            }
             UiMessage::TierAction { tier, result } => {
                 self.tier_busy = None;
+                self.cancel_requested = false;
                 match result {
                     Ok(_) => self.notify_ok(format!("{tier} 画质包操作完成")),
                     Err(error) => self.notify_error_from(&error),
                 }
-                self.progress = None;
+                self.clear_progress();
                 self.refresh_resources(cx);
                 self.refresh_status(cx);
             }
             UiMessage::Checkout(result) => {
                 self.checkout_busy = false;
-                self.progress = None;
+                self.cancel_requested = false;
+                self.clear_progress();
                 match result {
                     Ok(_) => self.notify_ok("服务器切换操作完成"),
                     Err(error) => self.notify_error_from(&error),
@@ -1442,7 +2778,8 @@ impl LauncherView {
             }
             UiMessage::GameJob { label, result } => {
                 self.game_job = None;
-                self.progress = None;
+                self.cancel_requested = false;
+                self.clear_progress();
                 match result {
                     Ok(_) => self.notify_ok(format!("{label}完成")),
                     Err(error) => self.notify_error_from(&error),
@@ -1453,17 +2790,32 @@ impl LauncherView {
             }
             UiMessage::Incremental { action, result } => {
                 self.incremental_busy = None;
-                self.progress = None;
+                self.cancel_requested = false;
+                self.clear_progress();
+                let applied = action == "apply" || action == "update";
                 match result {
-                    Ok(_) => self.notify_ok(if action == "apply" {
-                        "增量更新已应用".to_string()
-                    } else {
-                        "增量更新包预下载完成".to_string()
-                    }),
+                    Ok(_) => {
+                        if let Some(check) = self.update_check.as_mut() {
+                            if applied {
+                                check.game_update_available = false;
+                                check.game_update_cached = false;
+                            } else if action == "download" {
+                                check.game_update_cached = true;
+                            }
+                        }
+                        self.notify_ok(if action == "update" {
+                            "游戏更新完成".to_string()
+                        } else if applied {
+                            "增量更新已应用".to_string()
+                        } else {
+                            "增量更新包预下载完成".to_string()
+                        });
+                    }
                     Err(error) => self.notify_error_from(&error),
                 }
                 self.refresh_status(cx);
                 self.refresh_resources(cx);
+                self.check_updates(cx);
             }
             UiMessage::ToolUpdate(result) => {
                 self.tool_updating = false;
@@ -1494,35 +2846,117 @@ impl LauncherView {
                 }
                 cx.notify();
             }
+            UiMessage::WallpaperProgress(progress) => {
+                self.wallpaper_progress = Some(progress);
+            }
+            UiMessage::WallpaperLog { level, message } => {
+                self.push_log("wallpaper", level, message);
+            }
+            UiMessage::WallpaperFetch(result) => {
+                self.wallpaper_busy = false;
+                self.wallpaper_progress = None;
+                self.cancel_requested = false;
+                match result {
+                    Ok(status) => {
+                        self.wallpaper_pack = status;
+                        let key = self.current_wallpaper_key();
+                        self.rebuild_wallpaper_pool(key.as_deref());
+                        self.notify_ok(format!(
+                            "壁纸包已就绪（{}/{}）",
+                            self.wallpaper_pack.installed_count, self.wallpaper_pack.total_count
+                        ));
+                    }
+                    Err(error) => {
+                        self.wallpaper_pack = wallpaper::status();
+                        let key = self.current_wallpaper_key();
+                        self.rebuild_wallpaper_pool(key.as_deref());
+                        if error == "已取消" {
+                            self.notify_ok("已取消拉取官方壁纸包");
+                        } else {
+                            self.notify_error(format!("拉取壁纸失败：{error}"));
+                        }
+                    }
+                }
+            }
+            UiMessage::WallpaperRemoved(result) => {
+                self.wallpaper_busy = false;
+                self.wallpaper_progress = None;
+                self.cancel_requested = false;
+                match result {
+                    Ok(status) => {
+                        self.wallpaper_pack = status;
+                        let key = self.current_wallpaper_key();
+                        self.rebuild_wallpaper_pool(key.as_deref());
+                        self.notify_ok("已删除已下载的壁纸包");
+                    }
+                    Err(error) => self.notify_error(format!("删除壁纸失败：{error}")),
+                }
+            }
+            UiMessage::WallpaperPicked { kind, result } => {
+                self.wallpaper_pick_busy = false;
+                match result {
+                    Ok(Some(path)) => {
+                        let raw = path.to_string_lossy().into_owned();
+                        if let Err(error) = self.apply_custom_wallpaper(&kind, &raw, cx) {
+                            self.notify_error(error);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        self.notify_error(format!(
+                            "无法打开系统文件选择器：{error}，可改用「手动输入路径」"
+                        ));
+                    }
+                }
+            }
         }
     }
 
     pub fn apply_backend_event(&mut self, event: BackendEvent) {
         match event {
             BackendEvent::Ready { version, .. } => {
-                self.last_log = Some(format!("ww-manager {version} 已就绪"));
+                self.push_log("ww-manager", "info", format!("ww-manager {version} 已就绪"));
             }
-            BackendEvent::Log { message, .. } => {
-                if !message.trim().is_empty() {
-                    self.last_log = Some(message);
-                }
+            BackendEvent::Log { level, message, .. } => {
+                self.push_log("ww-manager", &level, message);
             }
             BackendEvent::Progress {
+                task_id,
+                kind,
                 label,
                 completed,
                 total,
+                speed,
                 state,
                 ..
             } => {
+                let detail = !matches!(
+                    kind.as_deref(),
+                    Some("download_overall" | "stage_overall" | "overall" | "stage_group")
+                );
+                if detail && state == "added" {
+                    self.push_log("download", "info", format!("开始下载：{label}"));
+                } else if detail && state == "removed" {
+                    self.push_log("download", "info", format!("下载结束：{label}"));
+                }
                 if state == "removed" {
-                    self.progress = None;
+                    self.progress_tasks.remove(&task_id);
                 } else {
-                    self.progress = Some(ProgressView {
+                    self.progress_seq += 1;
+                    let view = ProgressView {
+                        kind,
                         label,
                         completed,
                         total,
-                    });
+                        speed,
+                        seq: self.progress_seq,
+                    };
+                    if view.is_overall() {
+                        self.progress_seen_overall = true;
+                    }
+                    self.progress_tasks.insert(task_id, view);
                 }
+                self.progress = self.pick_progress();
             }
             BackendEvent::Disconnected { message } => {
                 self.backend_error = Some(message.clone());
@@ -1532,18 +2966,27 @@ impl LauncherView {
                 self.resources_busy = false;
                 self.setup_busy = false;
                 self.clean_busy = false;
-                self.launching = false;
                 self.checkout_busy = false;
                 self.game_job = None;
                 self.incremental_busy = None;
                 self.tool_updating = false;
-                self.setup_running = false;
+                self.update_check = None;
+                self.update_check_busy = false;
+                self.manual_update_check = false;
+                self.last_update_check = None;
                 self.tier_busy = None;
                 self.status = None;
+                self.clear_progress();
+                self.cancel_requested = false;
+                self.push_log(
+                    "ww-manager",
+                    "error",
+                    format!("与 ww-manager 的连接已断开：{message}"),
+                );
                 self.notify_error(format!("与 ww-manager 的连接已断开：{message}"));
             }
             BackendEvent::ProtocolError { message, .. } => {
-                self.last_log = Some(format!("协议警告：{message}"));
+                self.push_log("ww-manager", "warning", format!("协议警告：{message}"));
             }
         }
     }
@@ -1563,18 +3006,107 @@ fn spawn_config(client: BackendClient, tx: Sender<UiMessage>) {
     });
 }
 
+fn unix_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+fn game_log_is_noise(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.contains('\u{FFFD}') || trimmed.starts_with("fixme:") {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("logwindows: error:") {
+        return lower.contains("[callstack]")
+            || lower.contains("can't get jsstacktrace")
+            || lower.contains("can't get csharpstacktrace")
+            || trimmed == "LogWindows: Error:";
+    }
+    if lower.starts_with("logd3d12rhi: error:") || lower.starts_with("logpakfile: error:") {
+        return false;
+    }
+    if lower.starts_with("logkuropak: error:") {
+        return !lower.contains("mounted failed");
+    }
+    const SIGNALS: [&str; 8] = [
+        "wine: unimplemented function",
+        "wine: call from",
+        "unhandled exception",
+        "native crash reporting",
+        "fatal error!",
+        "assertion failed",
+        "out of memory",
+        "backtrace:",
+    ];
+    !SIGNALS.iter().any(|signal| lower.contains(signal))
+}
+
+fn game_log_key(line: &str) -> String {
+    line.chars()
+        .filter(|character| character.is_alphabetic())
+        .flat_map(char::to_lowercase)
+        .take(160)
+        .collect()
+}
+
+fn spawn_game_log_tail(path: PathBuf, pid: u32, tx: Sender<UiMessage>) {
+    thread::spawn(move || {
+        let mut seen = HashSet::new();
+        let mut offset = fs::metadata(&path)
+            .map(|meta| meta.len().saturating_sub(16 * 1024))
+            .unwrap_or(0);
+        let mut last_len = offset;
+        let mut last_growth = Instant::now();
+        let mut carry = String::new();
+        let deadline = Instant::now() + Duration::from_secs(30 * 60);
+        loop {
+            if let Ok(mut file) = fs::File::open(&path) {
+                let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+                if len > offset {
+                    if file.seek(SeekFrom::Start(offset)).is_ok() {
+                        let mut buffer = Vec::new();
+                        if file.read_to_end(&mut buffer).is_ok() {
+                            offset += buffer.len() as u64;
+                            carry.push_str(&String::from_utf8_lossy(&buffer));
+                            while let Some(position) = carry.find('\n') {
+                                let line = carry[..position].trim_end_matches('\r').to_string();
+                                carry.drain(..=position);
+                                if !line.trim().is_empty()
+                                    && !game_log_is_noise(&line)
+                                    && seen.insert(game_log_key(&line))
+                                    && tx.send(UiMessage::GameLog(line)).is_err()
+                                {
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+                if len != last_len {
+                    last_len = len;
+                    last_growth = Instant::now();
+                }
+            }
+            let alive = Path::new("/proc").join(pid.to_string()).exists();
+            if (!alive && last_growth.elapsed() > Duration::from_secs(3))
+                || Instant::now() > deadline
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(250));
+        }
+    });
+}
+
 pub fn asset(relative: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("assets")
         .join(relative)
 }
 
-pub fn server_label(server: Option<&str>) -> &'static str {
-    let Some(server) = server else {
-        return "未检测";
-    };
-    crate::model::server_name(server)
-}
 
 fn shuffle(order: &mut [usize]) {
     let mut seed = std::time::SystemTime::now()

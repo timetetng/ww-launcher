@@ -154,9 +154,10 @@ impl BackendClient {
 
         {
             let stdout_shared = Arc::clone(&shared);
+            let stdout_events = event_tx.clone();
             let stdout_thread = match thread::Builder::new()
                 .name("ww-backend-stdout".to_string())
-                .spawn(move || read_stdout(stdout, stdout_shared, event_tx))
+                .spawn(move || read_stdout(stdout, stdout_shared, stdout_events))
             {
                 Ok(handle) => handle,
                 Err(error) => {
@@ -168,9 +169,10 @@ impl BackendClient {
                 }
             };
             let stderr_shared = Arc::clone(&shared);
+            let stderr_events = event_tx.clone();
             if let Err(error) = thread::Builder::new()
                 .name("ww-backend-stderr".to_string())
-                .spawn(move || read_stderr(stderr, stderr_shared))
+                .spawn(move || read_stderr(stderr, stderr_shared, stderr_events))
             {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -254,8 +256,16 @@ impl BackendClient {
         self.call("ping", json!({}))
     }
 
+    pub fn cancel(&self) -> Result<Value, BackendError> {
+        self.call("cancel", json!({}))
+    }
+
     pub fn status(&self, game_path: Option<&Path>) -> Result<Value, BackendError> {
         self.call("status", params(&[], game_path))
+    }
+
+    pub fn check_updates(&self, game_path: Option<&Path>) -> Result<Value, BackendError> {
+        self.call("check_updates", params(&[], game_path))
     }
 
     pub fn config_list(&self) -> Result<Value, BackendError> {
@@ -367,39 +377,6 @@ impl BackendClient {
                 Some(game_path),
             ),
         )
-    }
-
-    pub fn launch(&self, game_path: &Path) -> Result<Value, BackendError> {
-        self.call("launch", params(&[], Some(game_path)))
-    }
-
-    pub fn setup_check(&self, game_path: Option<&Path>) -> Result<Value, BackendError> {
-        self.call(
-            "setup_linux",
-            params(&[("action", json!("check"))], game_path),
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn setup_run(
-        &self,
-        game_path: &Path,
-        yes: bool,
-        no_install: bool,
-        check_only: bool,
-        rebuild: bool,
-        proton: Option<&str>,
-    ) -> Result<Value, BackendError> {
-        let mut map = base_params(Some(game_path));
-        map.insert("action".to_string(), json!("run"));
-        map.insert("yes".to_string(), json!(yes));
-        map.insert("no_install".to_string(), json!(no_install));
-        map.insert("check_only".to_string(), json!(check_only));
-        map.insert("rebuild".to_string(), json!(rebuild));
-        if let Some(proton) = proton.filter(|value| !value.trim().is_empty()) {
-            map.insert("proton".to_string(), json!(proton.trim()));
-        }
-        self.call("setup_linux", Value::Object(map))
     }
 
     pub fn checkout(
@@ -595,12 +572,23 @@ fn read_stdout(
     let _ = event_tx.send(BackendEvent::Disconnected { message });
 }
 
-fn read_stderr(stderr: std::process::ChildStderr, shared: Arc<Shared>) {
+fn read_stderr(
+    stderr: std::process::ChildStderr,
+    shared: Arc<Shared>,
+    event_tx: Sender<BackendEvent>,
+) {
     let reader = BufReader::new(stderr);
     for line in reader.lines() {
         let Ok(line) = line else {
             break;
         };
+        if !line.trim().is_empty() {
+            let _ = event_tx.send(BackendEvent::Log {
+                request_id: None,
+                level: "stderr".to_string(),
+                message: line.clone(),
+            });
+        }
         let mut tail = lock(&shared.stderr_tail);
         tail.push_str(&line);
         tail.push('\n');
@@ -907,37 +895,6 @@ for raw in sys.stdin:
         assert_eq!(
             resource_use["params"],
             json!({"game_path": "/tmp/ww-launcher-test-game", "action": "use", "tier": "hd"})
-        );
-
-        let launch = client.launch(game).unwrap();
-        assert_method(&launch, "launch");
-        assert_eq!(
-            launch["params"],
-            json!({"game_path": "/tmp/ww-launcher-test-game"})
-        );
-
-        let setup_check = client.setup_check(Some(game)).unwrap();
-        assert_method(&setup_check, "setup_linux");
-        assert_eq!(
-            setup_check["params"],
-            json!({"game_path": "/tmp/ww-launcher-test-game", "action": "check"})
-        );
-
-        let setup_run = client
-            .setup_run(game, true, false, false, true, Some("11.0-20"))
-            .unwrap();
-        assert_method(&setup_run, "setup_linux");
-        assert_eq!(
-            setup_run["params"],
-            json!({
-                "game_path": "/tmp/ww-launcher-test-game",
-                "action": "run",
-                "yes": true,
-                "no_install": false,
-                "check_only": false,
-                "rebuild": true,
-                "proton": "11.0-20"
-            })
         );
 
         let checkout = client
