@@ -2,14 +2,14 @@
   <img src="assets/brand/wuthering-waves-logo.png" alt="鸣潮" height="72" />
   <h1>ww-launcher</h1>
   <h3>潮汐驾驶台 · 鸣潮 Linux 桌面启动器</h3>
-  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-2024-orange.svg" alt="Rust 2024"></a>&nbsp;<img src="https://img.shields.io/badge/UI-GPUI-blue.svg" alt="GPUI">&nbsp;<img src="https://img.shields.io/badge/Platform-Linux-green.svg" alt="Linux">&nbsp;<img src="https://img.shields.io/badge/License-MPL--2.0-lightgrey.svg" alt="License MPL-2.0">
+  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-orange.svg" alt="Rust 2024"></a>&nbsp;<img src="https://img.shields.io/badge/UI-GPUI-blue.svg" alt="GPUI">&nbsp;<img src="https://img.shields.io/badge/Platform-Linux-green.svg" alt="Linux">&nbsp;<img src="https://img.shields.io/badge/License-MPL--2.0-lightgrey.svg" alt="License MPL-2.0">
 </div>
 
 ![预览](docs/screenshot.png)
 
 ## 简介
 
-ww-launcher（潮汐驾驶台）是本人使用[溜溜梅](https://cubk.cn/articles/stop-rewriting-minecraft-stuff-with-llm) **0人工**搓的鸣潮 Linux 桌面启动器。界面基于 GPUI / gpui-kit，运行时通过 stdio 调用 [ww-manager](https://github.com/timetetng/wutheringwaves-cli-manager) 提供的 NDJSON 协议服务，完成三服切换、运行环境安装、资源管理等工作。
+ww-launcher（潮汐驾驶台）是本人使用低端[溜溜梅](https://cubk.cn/articles/stop-rewriting-minecraft-stuff-with-llm)**0人工**搓的鸣潮 Linux 桌面启动器。界面基于最新最热的生锈框架 GPUI / gpui-kit，运行时通过 stdio 调用 [ww-manager](https://github.com/timetetng/wutheringwaves-cli-manager) 提供的 NDJSON 协议服务，完成三服切换、运行环境安装、资源管理等工作。
 
 本项目是非官方启动器，与库洛游戏无关；《鸣潮》及游戏素材版权归其权利人所有。
 
@@ -96,7 +96,7 @@ cargo test
 
 ## 协议
 
-本项目以 **MPL-2.0** 协议开源，见 [LICENSE](LICENSE)。许可证按依赖中选择约束最严格的一项确定：依赖里 `option-ext` 为 MPL-2.0，其余多为 MIT / Apache-2.0；`ww-manager` 为 MIT。
+本项目以 **MPL-2.0** 协议开源，见 [LICENSE](LICENSE)。许可证按依赖中取并集确定：依赖里 `option-ext` 为 MPL-2.0，其余多为 MIT / Apache-2.0；`ww-manager` 为 MIT。
 
 ## 相关项目
 - 仓库：[timetetng/ww-launcher](https://github.com/timetetng/ww-launcher)
