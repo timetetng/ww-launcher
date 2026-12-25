@@ -121,30 +121,11 @@ fn setting_row(
 impl LauncherView {
     pub(crate) fn render_settings(&self, t: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let tabs = [
-            (
-                SettingsTab::Appearance,
-                "外观",
-                "主题、字体、壁纸与毛玻璃",
-                AppIcon::Moon,
-            ),
-            (
-                SettingsTab::Runtime,
-                "启动环境",
-                "游戏目录、dwproton 与启动参数",
-                AppIcon::Terminal,
-            ),
-            (
-                SettingsTab::Maintenance,
-                "维护",
-                "本地配置与恢复默认",
-                AppIcon::HardDrive,
-            ),
-            (
-                SettingsTab::Config,
-                "ww-manager",
-                "后端配置项读写",
-                AppIcon::ToolSliders,
-            ),
+            (SettingsTab::Appearance, "外观", AppIcon::Moon),
+            (SettingsTab::Runtime, "启动环境", AppIcon::Terminal),
+            (SettingsTab::Maintenance, "维护", AppIcon::HardDrive),
+            (SettingsTab::Config, "ww-manager", AppIcon::ToolSliders),
+            (SettingsTab::About, "关于", AppIcon::Info),
         ];
         div()
             .flex()
@@ -158,16 +139,8 @@ impl LauncherView {
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child(
-                        div()
-                            .px(px(10.))
-                            .py(px(8.))
-                            .text_size(px(11.5))
-                            .text_color(t.text_faint)
-                            .child("设置分类"),
-                    )
                     .children(tabs.into_iter().enumerate().map(
-                        |(index, (tab, label, hint, glyph))| {
+                        |(index, (tab, label, glyph))| {
                             let active = self.settings_tab == tab;
                             div()
                                 .id(("settings-nav", index))
@@ -206,27 +179,14 @@ impl LauncherView {
                                     div()
                                         .flex_1()
                                         .min_w(px(0.))
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(1.))
-                                        .child(
-                                            div()
-                                                .text_size(px(12.5))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(if active {
-                                                    t.on_primary_container
-                                                } else {
-                                                    t.text
-                                                })
-                                                .child(label),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(10.))
-                                                .text_color(t.text_faint)
-                                                .text_ellipsis()
-                                                .child(hint),
-                                        ),
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(if active {
+                                            t.on_primary_container
+                                        } else {
+                                            t.text
+                                        })
+                                        .child(label),
                                 )
                         },
                     )),
@@ -542,6 +502,7 @@ impl LauncherView {
                 self.render_maintenance_settings(t, cx).into_any_element()
             }
             SettingsTab::Config => self.render_ww_config(t, cx).into_any_element(),
+            SettingsTab::About => self.render_about_settings(t, cx).into_any_element(),
         }
     }
 

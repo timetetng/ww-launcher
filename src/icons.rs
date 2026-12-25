@@ -26,6 +26,7 @@ pub enum AppIcon {
     Info,
     Warning,
     Download,
+    Github,
 }
 
 impl AppIcon {
@@ -54,6 +55,7 @@ impl AppIcon {
             AppIcon::Info => include_bytes!("../assets/icons/info.svg"),
             AppIcon::Warning => include_bytes!("../assets/icons/warning.svg"),
             AppIcon::Download => include_bytes!("../assets/icons/download.svg"),
+            AppIcon::Github => include_bytes!("../assets/icons/github.svg"),
         }
     }
 }

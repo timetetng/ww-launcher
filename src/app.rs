@@ -185,6 +185,7 @@ pub enum SettingsTab {
     Runtime,
     Maintenance,
     Config,
+    About,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -396,6 +397,14 @@ pub enum UiMessage {
         kind: String,
         result: Result<Option<PathBuf>, String>,
     },
+    LauncherUpdate(Result<String, String>),
+}
+
+#[derive(Clone)]
+pub enum LauncherUpdateInfo {
+    UpToDate(String),
+    Available(String),
+    Failed(String),
 }
 
 pub struct LauncherView {
@@ -459,6 +468,8 @@ pub struct LauncherView {
     pub update_check_busy: bool,
     pub manual_update_check: bool,
     pub last_update_check: Option<Instant>,
+    pub launcher_update_busy: bool,
+    pub launcher_update: Option<LauncherUpdateInfo>,
     pub tier_busy: Option<String>,
     pub modal: Modal,
     pub text_input: Entity<InputState>,
@@ -687,6 +698,8 @@ impl LauncherView {
             update_check_busy: false,
             manual_update_check: false,
             last_update_check: None,
+            launcher_update_busy: false,
+            launcher_update: None,
             tier_busy: None,
             modal: Modal::None,
             text_input,
@@ -2908,6 +2921,20 @@ impl LauncherView {
                         ));
                     }
                 }
+            }
+            UiMessage::LauncherUpdate(result) => {
+                self.launcher_update_busy = false;
+                self.launcher_update = Some(match result {
+                    Ok(tag) => {
+                        if crate::about::is_newer_version(&tag, env!("CARGO_PKG_VERSION")) {
+                            LauncherUpdateInfo::Available(tag)
+                        } else {
+                            LauncherUpdateInfo::UpToDate(tag)
+                        }
+                    }
+                    Err(error) => LauncherUpdateInfo::Failed(error),
+                });
+                cx.notify();
             }
         }
     }
