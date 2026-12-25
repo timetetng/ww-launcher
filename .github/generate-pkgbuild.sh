@@ -27,6 +27,7 @@ license=('MPL-2.0')
 depends=('ww-manager' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11')
 provides=('ww-launcher')
 conflicts=('ww-launcher')
+options=('!debug')
 source_x86_64=("\${pkgname}-\${pkgver}.tar.gz::$URL")
 sha256sums_x86_64=('$SHA256')
 
