@@ -49,25 +49,21 @@ impl LauncherView {
             .gap(px(10.))
             .child(
                 div()
-                    .w(px(64.))
-                    .h(px(44.))
+                    .relative()
+                    .size(px(44.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(
-                        img(crate::app::asset("brand/wuthering-waves-logo.png"))
-                            .w_full()
-                            .h_full()
-                            .object_fit(ObjectFit::Contain),
-                    ),
+                    .child(icon(AppIcon::Orbit, 44., t.accent).absolute().inset_0())
+                    .child(icon(AppIcon::Star, 26., t.gold)),
             )
             .child(
-                mono("潮汐驾驶台", 9.5, t.text_secondary)
+                mono("ww-launcher", 9., t.text_secondary)
                     .flex()
                     .items_center()
                     .justify_center()
                     .h(px(20.))
-                    .px(px(7.))
+                    .px(px(5.))
                     .rounded(px(7.))
                     .whitespace_nowrap()
                     .bg(t.primary_container),
@@ -182,14 +178,27 @@ impl LauncherView {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(
+                    .child(if self.page == Page::Home {
+                        div()
+                            .h(px(40.))
+                            .flex()
+                            .items_center()
+                            .child(
+                                img(crate::app::asset("brand/wuthering-waves-logo.png"))
+                                    .w(px(70.))
+                                    .h(px(40.))
+                                    .object_fit(ObjectFit::Contain),
+                            )
+                            .into_any_element()
+                    } else {
                         div()
                             .text_size(px(22.))
                             .font_family(crate::app::ui_font())
                             .font_weight(FontWeight::BOLD)
                             .text_color(t.text)
-                            .child(title),
-                    )
+                            .child(title)
+                            .into_any_element()
+                    })
                     .child(
                         div()
                             .text_size(px(11.5))

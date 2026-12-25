@@ -3,6 +3,8 @@ use gpui_kit::{Hsla, Svg, px, svg};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AppIcon {
+    Star,
+    Orbit,
     ChevronLeft,
     ChevronRight,
     ChevronDown,
@@ -29,6 +31,8 @@ pub enum AppIcon {
 impl AppIcon {
     fn bytes(self) -> &'static [u8] {
         match self {
+            AppIcon::Star => include_bytes!("../assets/icons/star.svg"),
+            AppIcon::Orbit => include_bytes!("../assets/icons/orbit.svg"),
             AppIcon::ChevronLeft => include_bytes!("../assets/icons/chevron-left.svg"),
             AppIcon::ChevronRight => include_bytes!("../assets/icons/chevron-right.svg"),
             AppIcon::ChevronDown => include_bytes!("../assets/icons/chevron-down.svg"),
