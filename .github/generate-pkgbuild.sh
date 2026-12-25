@@ -27,12 +27,13 @@ license=('MPL-2.0')
 depends=('ww-manager' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11')
 provides=('ww-launcher')
 conflicts=('ww-launcher')
-options=('!strip')
 source_x86_64=("\${pkgname}-\${pkgver}.tar.gz::$URL")
 sha256sums_x86_64=('$SHA256')
 
 package() {
   install -Dm755 "\${srcdir}/ww-launcher" "\${pkgdir}/usr/bin/ww-launcher"
+  install -d "\${pkgdir}/usr/share/ww-launcher"
+  cp -r "\${srcdir}/assets" "\${pkgdir}/usr/share/ww-launcher/"
   install -Dm644 "\${srcdir}/ww-launcher.desktop" "\${pkgdir}/usr/share/applications/ww-launcher.desktop"
   for size in 48 64 128 256; do
     install -Dm644 "\${srcdir}/icons/ww-launcher-\${size}.png" \\

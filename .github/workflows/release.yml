@@ -52,6 +52,7 @@ jobs:
       - name: Package
         run: |
           mkdir -p dist/stage/icons
+          cp -r assets dist/stage/assets
           cp target/release/ww-launcher LICENSE README.md assets/ww-launcher.desktop dist/stage/
           cp assets/icons/ww-launcher-*.png dist/stage/icons/
           tar -czf "dist/ww-launcher-${GITHUB_REF_NAME}-x86_64-linux.tar.gz" -C dist/stage .

@@ -3128,10 +3128,56 @@ fn spawn_game_log_tail(path: PathBuf, pid: u32, tx: Sender<UiMessage>) {
     });
 }
 
+fn manifest_asset_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets")
+}
+
+fn asset_root_for_exe(exe: &Path, manifest_root: &Path) -> PathBuf {
+    if let Some(prefix) = exe.parent().and_then(Path::parent) {
+        let installed = prefix.join("share/ww-launcher/assets");
+        if installed.is_dir() {
+            return installed;
+        }
+    }
+    if manifest_root.is_dir() {
+        return manifest_root.to_path_buf();
+    }
+    exe.parent()
+        .and_then(Path::parent)
+        .map(|prefix| prefix.join("share/ww-launcher/assets"))
+        .unwrap_or_else(|| manifest_root.to_path_buf())
+}
+
 pub fn asset(relative: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("assets")
-        .join(relative)
+    let manifest = manifest_asset_root();
+    let root = std::env::current_exe()
+        .map(|exe| asset_root_for_exe(&exe, &manifest))
+        .unwrap_or_else(|_| manifest.clone());
+    root.join(relative)
+}
+
+#[cfg(test)]
+mod asset_tests {
+    use super::*;
+
+    #[test]
+    fn prefers_installed_assets_next_to_prefix() {
+        let dir = std::env::temp_dir().join(format!(
+            "ww-launcher-assets-{}-{}",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test")
+        ));
+        let exe = dir.join("usr/bin/ww-launcher");
+        let installed = dir.join("usr/share/ww-launcher/assets");
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::create_dir_all(installed.join("wallpapers")).unwrap();
+        fs::write(installed.join("wallpapers/night.png"), b"png").unwrap();
+        assert_eq!(
+            asset_root_for_exe(&exe, &manifest_asset_root()),
+            installed
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 
