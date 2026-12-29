@@ -582,8 +582,8 @@ impl Render for LauncherView {
                     .h(px(190.))
                     .bg(linear_gradient(
                         180.,
-                        linear_color_stop(t.ink.opacity(0.82), 0.0),
-                        linear_color_stop(t.ink.opacity(0.0), 1.0),
+                        linear_color_stop(t.panel.opacity(0.62), 0.0),
+                        linear_color_stop(t.panel.opacity(0.0), 1.0),
                     )),
             )
             .child(
@@ -595,12 +595,12 @@ impl Render for LauncherView {
                     .h(px(430.))
                     .bg(linear_gradient(
                         180.,
-                        linear_color_stop(t.ink.opacity(0.0), 0.0),
-                        linear_color_stop(t.ink.opacity(0.88), 1.0),
+                        linear_color_stop(t.panel.opacity(0.0), 0.0),
+                        linear_color_stop(t.panel.opacity(0.90), 1.0),
                     )),
             )
             .when(self.page != Page::Home, |root| {
-                root.child(div().absolute().inset_0().bg(t.ink.opacity(0.66)))
+                root.child(div().absolute().inset_0().bg(t.panel.opacity(0.70)))
             })
             .child(
                 div()

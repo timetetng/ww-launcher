@@ -8,6 +8,8 @@ pub struct ThemeColors {
     pub ink1: [u8; 3],
     pub ink2: [u8; 3],
     pub ink3: [u8; 3],
+    pub panel: [u8; 3],
+    pub panel_strong: [u8; 3],
     pub accent: [u8; 3],
     pub accent_bright: [u8; 3],
     pub accent_ink: [u8; 3],
@@ -25,6 +27,8 @@ impl ThemeColors {
             ink1: [0x08, 0x17, 0x24],
             ink2: [0x0b, 0x1e, 0x2e],
             ink3: [0x0e, 0x24, 0x36],
+            panel: [0x08, 0x17, 0x24],
+            panel_strong: [0x0b, 0x1e, 0x2e],
             accent: [0x91, 0xdd, 0xd6],
             accent_bright: [0xc1, 0xf3, 0xee],
             accent_ink: [0x05, 0x22, 0x2a],
@@ -87,9 +91,9 @@ impl Palette {
     fn from_theme(theme: &ThemeColors) -> Self {
         Self {
             ink: color(theme.ink, 255),
-            panel: color(theme.ink1, 235),
-            panel_strong: color(theme.ink2, 209),
-            chip_hover: color(theme.ink2, 245),
+            panel: color(theme.panel, 235),
+            panel_strong: color(theme.panel_strong, 209),
+            chip_hover: color(theme.panel_strong, 245),
             border: color(theme.accent_bright, 61),
             border_soft: color(theme.accent_bright, 36),
             accent: color(theme.accent, 255),
@@ -103,8 +107,8 @@ impl Palette {
             selected: color(theme.accent, 33),
             selected_border: color(theme.accent, 66),
             row_hover: color(theme.accent, 23),
-            nav: color(theme.ink1, 224),
-            input: color(theme.ink2, 209),
+            nav: color(theme.panel, 224),
+            input: color(theme.panel_strong, 209),
             surface_dim: color(theme.ink, 224),
             primary_container: color(theme.accent, 33),
             on_primary_container: color(theme.accent_bright, 255),
@@ -115,10 +119,10 @@ impl Palette {
             on_error_container: Hsla::from(rgba(0xFFD0CAFF)),
             success: Hsla::from(rgba(0x9DDFA0FF)),
             scrim: Hsla::from(rgba(0x00000099)),
-            toast: color(theme.ink2, 245),
-            card_bg: color(theme.ink1, 235),
-            glass_bg: color(theme.ink1, 224),
-            soft_bg: color(theme.ink2, 184),
+            toast: color(theme.panel_strong, 245),
+            card_bg: color(theme.panel, 235),
+            glass_bg: color(theme.panel, 235),
+            soft_bg: color(theme.panel_strong, 184),
         }
     }
 
@@ -299,6 +303,8 @@ fn extract_theme_from_image(
         ink1,
         ink2,
         ink3,
+        panel: ink1,
+        panel_strong: ink2,
         accent,
         accent_bright,
         accent_ink,
@@ -342,6 +348,8 @@ pub fn palette_from_rgb(rgb: [u8; 3]) -> Palette {
         ink1: hsl_to_rgb(accent_hue, base_sat, 0.062),
         ink2: hsl_to_rgb(accent_hue, base_sat, 0.085),
         ink3: hsl_to_rgb(accent_hue, base_sat * 0.9, 0.12),
+        panel: hsl_to_rgb(accent_hue, base_sat, 0.062),
+        panel_strong: hsl_to_rgb(accent_hue, base_sat, 0.085),
         accent: rgb,
         accent_bright: tone_at_luminance(accent_hue, accent_sat * 0.9, 0.72),
         accent_ink: tone_at_luminance(accent_hue, (accent_sat * 0.75).min(0.6), 0.012),
@@ -356,6 +364,61 @@ pub fn palette_from_rgb(rgb: [u8; 3]) -> Palette {
 
 pub fn fallback_palette() -> Palette {
     Palette::from_theme(&ThemeColors::default_dark())
+}
+
+pub fn builtin_theme(key: &str) -> Option<ThemeColors> {
+    let theme = match key {
+        "night" => ThemeColors {
+            ink: [0x04, 0x06, 0x11],
+            ink1: [0x08, 0x0d, 0x1a],
+            ink2: [0x0e, 0x17, 0x28],
+            ink3: [0x17, 0x24, 0x3a],
+            panel: [0x08, 0x0c, 0x18],
+            panel_strong: [0x0c, 0x12, 0x22],
+            accent: [0x82, 0xd9, 0xe8],
+            accent_bright: [0xb8, 0xee, 0xf4],
+            accent_ink: [0x08, 0x18, 0x2a],
+            mist: [0xf1, 0xf6, 0xfb],
+            mist2: [0xd3, 0xe1, 0xed],
+            mist3: [0xa9, 0xc0, 0xd4],
+            gold: [0xe7, 0xcb, 0x97],
+            coral: [0xff, 0xad, 0xa4],
+        },
+        "jade" => ThemeColors {
+            ink: [0x04, 0x13, 0x12],
+            ink1: [0x08, 0x20, 0x1c],
+            ink2: [0x0d, 0x31, 0x2b],
+            ink3: [0x15, 0x47, 0x3d],
+            panel: [0x08, 0x1d, 0x1a],
+            panel_strong: [0x0c, 0x29, 0x24],
+            accent: [0x82, 0xe0, 0xc0],
+            accent_bright: [0xc0, 0xf2, 0xdf],
+            accent_ink: [0x06, 0x25, 0x1c],
+            mist: [0xf0, 0xf8, 0xf3],
+            mist2: [0xd0, 0xe7, 0xdc],
+            mist3: [0xa5, 0xcb, 0xbd],
+            gold: [0xe7, 0xcb, 0x97],
+            coral: [0xff, 0xad, 0xa4],
+        },
+        "amber" => ThemeColors {
+            ink: [0x16, 0x09, 0x08],
+            ink1: [0x28, 0x11, 0x0d],
+            ink2: [0x42, 0x1d, 0x15],
+            ink3: [0x5e, 0x2c, 0x1f],
+            panel: [0x24, 0x11, 0x0e],
+            panel_strong: [0x36, 0x19, 0x13],
+            accent: [0xf3, 0xbd, 0x94],
+            accent_bright: [0xff, 0xd9, 0xb9],
+            accent_ink: [0x2a, 0x14, 0x08],
+            mist: [0xff, 0xf4, 0xeb],
+            mist2: [0xf0, 0xd9, 0xc8],
+            mist3: [0xd4, 0xb4, 0x9f],
+            gold: [0xe7, 0xcb, 0x97],
+            coral: [0xff, 0xad, 0xa4],
+        },
+        _ => return None,
+    };
+    Some(theme)
 }
 
 pub fn palette_from_theme(theme: &ThemeColors) -> Palette {
@@ -412,6 +475,8 @@ mod tests {
                 ink1: [0x09, 0x12, 0x17],
                 ink2: [0x0c, 0x18, 0x1f],
                 ink3: [0x13, 0x22, 0x2a],
+                panel: [0x09, 0x12, 0x17],
+                panel_strong: [0x0c, 0x18, 0x1f],
                 accent: [0x98, 0xcd, 0xeb],
                 accent_bright: [0xc5, 0xe1, 0xf1],
                 accent_ink: [0x0d, 0x1d, 0x26],
@@ -430,6 +495,8 @@ mod tests {
                 ink1: [0x09, 0x16, 0x13],
                 ink2: [0x0d, 0x1e, 0x1a],
                 ink3: [0x14, 0x2a, 0x24],
+                panel: [0x09, 0x16, 0x13],
+                panel_strong: [0x0d, 0x1e, 0x1a],
                 accent: [0x65, 0xd8, 0xc1],
                 accent_bright: [0xb1, 0xe7, 0xdc],
                 accent_ink: [0x0b, 0x1d, 0x1a],
@@ -448,6 +515,8 @@ mod tests {
                 ink1: [0x17, 0x0f, 0x09],
                 ink2: [0x1f, 0x14, 0x0c],
                 ink3: [0x2b, 0x1d, 0x12],
+                panel: [0x17, 0x0f, 0x09],
+                panel_strong: [0x1f, 0x14, 0x0c],
                 accent: [0xdd, 0xc0, 0xa6],
                 accent_bright: [0xea, 0xdb, 0xcd],
                 accent_ink: [0x22, 0x19, 0x11],
@@ -458,6 +527,22 @@ mod tests {
                 coral: [0xfa, 0xb0, 0xa8],
             })
         );
+    }
+
+    #[test]
+    fn builtin_wallpapers_use_tauri_static_themes() {
+        let night = builtin_theme("night").expect("night theme");
+        assert_eq!(night.ink, [0x04, 0x06, 0x11]);
+        assert_eq!(night.panel, [0x08, 0x0c, 0x18]);
+        assert_eq!(night.accent, [0x82, 0xd9, 0xe8]);
+        assert_eq!(night.accent_bright, [0xb8, 0xee, 0xf4]);
+        let jade = builtin_theme("jade").expect("jade theme");
+        assert_eq!(jade.panel, [0x08, 0x1d, 0x1a]);
+        assert_eq!(jade.accent, [0x82, 0xe0, 0xc0]);
+        let amber = builtin_theme("amber").expect("amber theme");
+        assert_eq!(amber.panel, [0x24, 0x11, 0x0e]);
+        assert_eq!(amber.accent, [0xf3, 0xbd, 0x94]);
+        assert!(builtin_theme("unknown").is_none());
     }
 
     #[test]

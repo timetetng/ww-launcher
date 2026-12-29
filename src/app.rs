@@ -25,7 +25,10 @@ use crate::model::{
     friendly_error,
 };
 use crate::runtime::{self, SetupOptions};
-use crate::theme::{Palette, extract_palette, fallback_palette, palette_from_rgb, parse_hex_color};
+use crate::theme::{
+    Palette, builtin_theme, extract_palette, fallback_palette, palette_from_rgb, palette_from_theme,
+    parse_hex_color,
+};
 use crate::wallpaper::{self, CustomImage, WallpaperPackStatus, WallpaperProgress};
 
 pub const SANS: &str = "Noto Sans CJK SC";
@@ -504,7 +507,9 @@ impl LauncherView {
             .iter()
             .map(|(key, title, subtitle, rel)| {
                 let path = asset(rel);
-                let palette = extract_palette(&path);
+                let palette = builtin_theme(key)
+                    .map(|theme| palette_from_theme(&theme))
+                    .unwrap_or_else(|| extract_palette(&path));
                 Wallpaper {
                     key: (*key).to_string(),
                     title: (*title).to_string(),
@@ -914,13 +919,16 @@ impl LauncherView {
         if let Some(items) = crate::ops::installed_wallpaper_pack_items(&self.wallpaper_pack) {
             return items
                 .into_iter()
-                .map(|item| Wallpaper {
-                    key: format!("pack:{}", item.id),
-                    title: item.title.clone(),
-                    subtitle: item.tab.clone(),
-                    path: item.path.clone(),
-                    palette: fallback_palette(),
-                    palette_ready: false,
+                .map(|item| {
+                    let palette = item.theme.as_ref().map(palette_from_theme);
+                    Wallpaper {
+                        key: format!("pack:{}", item.id),
+                        title: item.title.clone(),
+                        subtitle: item.tab.clone(),
+                        path: item.path.clone(),
+                        palette: palette.unwrap_or_else(fallback_palette),
+                        palette_ready: item.theme.is_some(),
+                    }
                 })
                 .collect();
         }
