@@ -109,7 +109,7 @@ impl Palette {
             row_hover: color(theme.accent, 23),
             nav: color(theme.panel, 224),
             input: color(theme.panel_strong, 209),
-            surface_dim: color(theme.ink, 224),
+            surface_dim: color(theme.panel, 224),
             primary_container: color(theme.accent, 33),
             on_primary_container: color(theme.accent_bright, 255),
             secondary_container: color(theme.ink3, 255),
@@ -565,6 +565,12 @@ mod tests {
         assert_eq!(palette.accent, color([0x80, 0x80, 0x80], 255));
         assert_eq!(palette.text, color(hsl_to_rgb(195.0, 0.32, 0.96), 255));
         assert_eq!(palette.ink, color(hsl_to_rgb(195.0, 0.18, 0.045), 255));
+    }
+
+    #[test]
+    fn surface_dim_uses_panel_tone() {
+        let palette = palette_from_theme(&ThemeColors::default_dark());
+        assert_eq!(palette.surface_dim, color([0x08, 0x17, 0x24], 224));
     }
 
     #[test]

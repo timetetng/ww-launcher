@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::thread;
@@ -49,6 +50,32 @@ fn resolved_game_dir(path: &Path) -> Option<PathBuf> {
         return Some(nested);
     }
     None
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn ww_manager_config_path(home: &Path) -> PathBuf {
+    home.join(".config").join("ww_manager").join("config.json")
+}
+
+fn parse_ww_manager_default_path(text: &str) -> Option<PathBuf> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    let raw = value.get("default_path")?.as_str()?.trim();
+    (!raw.is_empty()).then(|| wallpaper::resolve_user_path(raw))
+}
+
+fn ww_manager_recorded_game_dir() -> Option<PathBuf> {
+    let home = home_dir()?;
+    let text = fs::read_to_string(ww_manager_config_path(&home)).ok()?;
+    parse_ww_manager_default_path(&text)
+}
+
+fn default_game_dir_path(home: &Path) -> PathBuf {
+    home.join("Games").join("WutheringWaves")
 }
 
 fn step_chip(
@@ -188,6 +215,40 @@ impl LauncherView {
             || self.tool_updating
     }
 
+    fn onboarding_default_game_dir(&self) -> Option<PathBuf> {
+        let saved = self.settings.game_dir.trim();
+        if !saved.is_empty() {
+            return Some(wallpaper::resolve_user_path(saved));
+        }
+        if let Some(recorded) = ww_manager_recorded_game_dir() {
+            return Some(recorded);
+        }
+        if let Some(configured) = self
+            .config
+            .as_ref()
+            .and_then(|snapshot| snapshot.value("default_path"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            return Some(wallpaper::resolve_user_path(configured));
+        }
+        let home = home_dir()?;
+        let fallback = default_game_dir_path(&home);
+        let candidates = [
+            fallback.clone(),
+            home.join("Wuthering Waves"),
+            home.join("Games").join("Wuthering Waves"),
+        ];
+        if let Some(found) = candidates
+            .iter()
+            .find(|candidate| resolved_game_dir(candidate).is_some())
+        {
+            return Some(found.clone());
+        }
+        Some(fallback)
+    }
+
     pub fn maybe_open_onboarding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.onboarding_dismissed || !matches!(self.modal, Modal::None) {
             return;
@@ -199,14 +260,19 @@ impl LauncherView {
             return;
         }
         let mut state = OnboardingState::default();
-        if let Some(path) = self.effective_path()
-            && resolved_game_dir(&path).is_some()
+        let default_dir = self.onboarding_default_game_dir();
+        if let Some(path) = &default_dir
+            && resolved_game_dir(path).is_some()
         {
             state.branch = Some(OnboardingBranch::Existing);
         }
+        let prefill = default_dir
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default();
         self.onboarding = state;
         self.onboarding_input.update(cx, |input, cx| {
-            input.set_value("", window, cx);
+            input.set_value(prefill, window, cx);
         });
         self.modal = Modal::Onboarding;
         cx.notify();
@@ -283,8 +349,7 @@ impl LauncherView {
         if let Some(picked) = &self.onboarding.picked_dir {
             return Some(PathBuf::from(picked));
         }
-        let saved = self.settings.game_dir.trim();
-        (!saved.is_empty()).then(|| wallpaper::resolve_user_path(saved))
+        self.onboarding_default_game_dir()
     }
 
     pub fn onboarding_next(&mut self, cx: &mut Context<Self>) {
@@ -299,11 +364,11 @@ impl LauncherView {
                     cx.notify();
                     return;
                 }
-                if self.onboarding.branch.is_none()
-                    && let Some(path) = self.effective_path()
-                    && resolved_game_dir(&path).is_some()
-                {
-                    self.onboarding.branch = Some(OnboardingBranch::Existing);
+                if self.onboarding.branch.is_none() {
+                    let candidate = self.onboarding_default_game_dir();
+                    if candidate.as_deref().and_then(resolved_game_dir).is_some() {
+                        self.onboarding.branch = Some(OnboardingBranch::Existing);
+                    }
                 }
                 self.onboarding.step = 1;
             }
@@ -328,6 +393,20 @@ impl LauncherView {
                     };
                     resolved
                 } else {
+                    if !raw.is_dir()
+                        && self
+                            .onboarding_default_game_dir()
+                            .is_some_and(|default| default == raw)
+                    {
+                        if let Err(error) = fs::create_dir_all(&raw) {
+                            self.onboarding.error = Some(format!(
+                                "无法创建默认游戏目录 {}：{error}",
+                                raw.display()
+                            ));
+                            cx.notify();
+                            return;
+                        }
+                    }
                     if !raw.is_dir() {
                         self.onboarding.error =
                             Some("请选择一个已经存在的目录作为下载目标。".into());
@@ -568,13 +647,15 @@ impl LauncherView {
                     .gap(px(10.))
                     .child(
                         div()
+                            .relative()
                             .size(px(36.))
                             .rounded_full()
                             .bg(t.primary_container)
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(icon(AppIcon::Orbit, 20., t.accent)),
+                            .child(icon(AppIcon::Orbit, 34., t.accent).absolute().inset_0())
+                            .child(icon(AppIcon::Star, 19., t.gold)),
                     )
                     .child(
                         div()
@@ -1624,5 +1705,30 @@ impl LauncherView {
                 ),
             ));
         section.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_ww_manager_default_path() {
+        let path =
+            parse_ww_manager_default_path(r#"{"default_path": "/home/user/Games/WutheringWaves"}"#);
+        assert_eq!(path, Some(PathBuf::from("/home/user/Games/WutheringWaves")));
+        assert_eq!(
+            parse_ww_manager_default_path(r#"{"default_path": ""}"#),
+            None
+        );
+        assert_eq!(parse_ww_manager_default_path("not json"), None);
+    }
+
+    #[test]
+    fn default_game_dir_aligns_with_ww_manager_convention() {
+        assert_eq!(
+            default_game_dir_path(Path::new("/home/user")),
+            PathBuf::from("/home/user/Games/WutheringWaves")
+        );
     }
 }
