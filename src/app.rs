@@ -172,6 +172,7 @@ const BACKEND_POLL_INTERVAL: Duration = Duration::from_millis(80);
 const WAVE_INTERVAL: Duration = Duration::from_millis(40);
 const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(300);
 const TOAST_DURATION: Duration = Duration::from_millis(3200);
+const ACTIVITY_LINGER: Duration = Duration::from_millis(2800);
 pub const TIER_LABELS: [(&str, &str); 3] = [("SD", "流畅"), ("HD", "高清"), ("UHD", "极致")];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -485,6 +486,8 @@ pub struct LauncherView {
     pub ui_tx: Sender<UiMessage>,
     pub last_log: Option<String>,
     pub logs: VecDeque<LogLine>,
+    pub activity_error: bool,
+    pub activity_visible_until: Option<Instant>,
     pub cancel_requested: bool,
     pub progress: Option<ProgressView>,
     pub progress_tasks: HashMap<u64, ProgressView>,
@@ -718,6 +721,8 @@ impl LauncherView {
             ui_tx,
             last_log: None,
             logs: VecDeque::new(),
+            activity_error: false,
+            activity_visible_until: None,
             cancel_requested: false,
             progress: None,
             progress_tasks: HashMap::new(),
@@ -773,6 +778,24 @@ impl LauncherView {
                     {
                         this.toast = None;
                         dirty = true;
+                    }
+                    if !this.logs.is_empty() {
+                        if this.activity_engaged() {
+                            if this.activity_visible_until.take().is_some() {
+                                dirty = true;
+                            }
+                        } else if this.activity_error {
+                            this.activity_visible_until = None;
+                        } else {
+                            let deadline = *this.activity_visible_until.get_or_insert_with(|| {
+                                Instant::now() + ACTIVITY_LINGER
+                            });
+                            if Instant::now() >= deadline {
+                                this.logs.clear();
+                                this.activity_visible_until = None;
+                                dirty = true;
+                            }
+                        }
                     }
                     if dirty {
                         cx.notify();
@@ -1250,12 +1273,30 @@ impl LauncherView {
         cx.notify();
     }
 
-    pub fn push_log(&mut self, source: &'static str, _level: &str, message: impl Into<String>) {
+    pub fn activity_engaged(&self) -> bool {
+        self.cancel_available()
+            || self.launching
+            || self.stopping_game
+            || self.tool_updating
+            || self.log_busy
+            || self.progress.is_some()
+    }
+
+    pub fn clear_activity(&mut self, cx: &mut Context<Self>) {
+        self.logs.clear();
+        self.activity_error = false;
+        self.activity_visible_until = None;
+        cx.notify();
+    }
+
+    pub fn push_log(&mut self, source: &'static str, level: &str, message: impl Into<String>) {
         let message = message.into();
         let message = message.trim();
         if message.is_empty() {
             return;
         }
+        self.activity_error = level == "error";
+        self.activity_visible_until = None;
         self.last_log = Some(message.to_string());
         self.logs.push_back(LogLine {
             source,
@@ -2906,9 +2947,7 @@ impl LauncherView {
 
     pub fn apply_backend_event(&mut self, event: BackendEvent) {
         match event {
-            BackendEvent::Ready { version, .. } => {
-                self.push_log("ww-manager", "info", format!("ww-manager {version} 已就绪"));
-            }
+            BackendEvent::Ready { .. } => {}
             BackendEvent::Log { level, message, .. } => {
                 self.push_log("ww-manager", &level, message);
             }

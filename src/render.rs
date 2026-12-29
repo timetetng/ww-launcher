@@ -106,6 +106,55 @@ impl LauncherView {
                             .child(label),
                     )
             }))
+            .child(div().h(px(1.)).my(px(4.)).bg(t.border_soft))
+            .child(
+                div()
+                    .id("nav-menu-log")
+                    .h(px(36.))
+                    .px(px(10.))
+                    .rounded(px(12.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(t.row_hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.nav_menu_open = false;
+                        this.request_log(cx);
+                    }))
+                    .child(icon(AppIcon::Star, 15., t.text_muted))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(t.text_secondary)
+                            .child("抽卡记录"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("nav-menu-update")
+                    .h(px(36.))
+                    .px(px(10.))
+                    .rounded(px(12.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(t.row_hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.nav_menu_open = false;
+                        this.check_updates_manual(cx);
+                    }))
+                    .child(icon(AppIcon::Refresh, 15., t.text_muted))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(t.text_secondary)
+                            .child("检查更新"),
+                    ),
+            )
     }
 
     fn render_topbar(&self, t: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -279,34 +328,6 @@ impl LauncherView {
                     )
                     .child(
                         div()
-                            .id("nav-toggle")
-                            .size(px(34.))
-                            .rounded(px(13.))
-                            .bg(chrome)
-                            .border_1()
-                            .border_color(chrome_border)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(t.chip_hover))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.nav_menu_open = !this.nav_menu_open;
-                                this.tier_open = false;
-                                cx.notify();
-                            }))
-                            .child(icon(
-                                AppIcon::Settings,
-                                16.,
-                                if self.nav_menu_open {
-                                    t.accent
-                                } else {
-                                    t.text_secondary
-                                },
-                            )),
-                    )
-                    .child(
-                        div()
                             .h(px(34.))
                             .rounded(px(13.))
                             .bg(chrome)
@@ -316,6 +337,33 @@ impl LauncherView {
                             .flex_row()
                             .items_center()
                             .px(px(2.))
+                            .child(
+                                div()
+                                    .id("nav-toggle")
+                                    .h(px(28.))
+                                    .w(px(32.))
+                                    .rounded(px(10.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |style| style.bg(t.chip_hover))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.nav_menu_open = !this.nav_menu_open;
+                                        this.tier_open = false;
+                                        cx.notify();
+                                    }))
+                                    .child(icon(
+                                        AppIcon::Menu,
+                                        16.,
+                                        if self.nav_menu_open {
+                                            t.accent
+                                        } else {
+                                            t.text_secondary
+                                        },
+                                    )),
+                            )
+                            .child(div().w(px(1.)).h(px(16.)).bg(t.border_soft))
                             .child(
                                 div()
                                     .id("win-min")
