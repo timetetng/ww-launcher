@@ -185,20 +185,16 @@ impl LauncherView {
         } else {
             match &self.launcher_update {
                 None => (
-                    "尚未检查。点击右侧按钮读取 GitHub Releases latest 并比对版本号。"
-                        .to_string(),
+                    "尚未检查。点击右侧按钮读取 GitHub Releases latest 并比对版本号。".to_string(),
                     t.text_muted,
                 ),
                 Some(LauncherUpdateInfo::UpToDate(tag)) => {
                     (format!("已是最新版本（{tag}）"), t.success)
                 }
-                Some(LauncherUpdateInfo::Available(tag)) => (
-                    format!("发现新版本 {tag}（当前 v{version}）"),
-                    t.accent,
-                ),
-                Some(LauncherUpdateInfo::Failed(error)) => {
-                    (format!("检查失败：{error}"), t.error)
+                Some(LauncherUpdateInfo::Available(tag)) => {
+                    (format!("发现新版本 {tag}（当前 v{version}）"), t.accent)
                 }
+                Some(LauncherUpdateInfo::Failed(error)) => (format!("检查失败：{error}"), t.error),
             }
         };
 

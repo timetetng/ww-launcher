@@ -26,7 +26,9 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk
 
 kind = sys.argv[1]
-title = "选择壁纸目录" if kind == "directory" else "选择壁纸图片"
+title = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else (
+    "选择壁纸目录" if kind == "directory" else "选择壁纸图片"
+)
 action = (
     Gtk.FileChooserAction.SELECT_FOLDER
     if kind == "directory"
@@ -398,13 +400,7 @@ pub fn fetch_pack(
             total_bytes,
         ));
     }
-    on_progress(make_progress(
-        "",
-        count,
-        count,
-        total_bytes,
-        total_bytes,
-    ));
+    on_progress(make_progress("", count, count, total_bytes, total_bytes));
     log(
         "success",
         format!("[完成] 官方壁纸包已就绪（{count} 张，校验通过）。"),
@@ -527,8 +523,12 @@ pub fn resolve_user_path(raw: &str) -> PathBuf {
 }
 
 pub fn pick_dialog(kind: &str) -> Result<Option<PathBuf>, String> {
+    pick_dialog_with_title(kind, "")
+}
+
+pub fn pick_dialog_with_title(kind: &str, title: &str) -> Result<Option<PathBuf>, String> {
     let output = Command::new("python3")
-        .args(["-c", PICK_SCRIPT, kind])
+        .args(["-c", PICK_SCRIPT, kind, title])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

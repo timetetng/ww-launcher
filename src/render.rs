@@ -1,8 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, Window, div, img,
-    linear_color_stop, linear_gradient, px, rgba,
+    AnimationExt, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, MouseMoveEvent,
+    MouseUpEvent, ObjectFit, Window, div, img, linear_color_stop, linear_gradient, px, rgba,
 };
 
 use crate::app::{LauncherView, Modal, Page};
@@ -594,7 +593,8 @@ impl Render for LauncherView {
                 .unwrap_or_else(|| wallpaper.path.clone());
         let close_tier_overlay = !matches!(self.modal, Modal::None);
         let brightness = self.settings.background_brightness.clamp(20, 100);
-        let dim_alpha = (((100 - brightness) as f32 / 100.0 * 0.85 * 255.0).round() as u32).min(255);
+        let dim_alpha =
+            (((100 - brightness) as f32 / 100.0 * 0.85 * 255.0).round() as u32).min(255);
         div()
             .size_full()
             .relative()

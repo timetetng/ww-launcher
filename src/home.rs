@@ -411,7 +411,15 @@ impl LauncherView {
                         ))
                     }),
             )
-            .child(progress_bar(t, Some(progress), phase, style, animate, true, false))
+            .child(progress_bar(
+                t,
+                Some(progress),
+                phase,
+                style,
+                animate,
+                true,
+                false,
+            ))
     }
 
     fn render_home_activity(&self, t: Palette) -> impl IntoElement {

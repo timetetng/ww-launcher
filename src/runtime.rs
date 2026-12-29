@@ -4,6 +4,8 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -44,6 +46,7 @@ pub struct SetupOptions {
     pub no_install: bool,
     pub check_only: bool,
     pub rebuild: bool,
+    pub cancel: Option<Arc<AtomicBool>>,
 }
 
 #[derive(Clone, Debug)]
@@ -432,7 +435,19 @@ fn require_tool(name: &str, no_install: bool) -> Result<(), String> {
     }
 }
 
-fn download_file(url: &str, destination: &Path, log: &mut dyn FnMut(String)) -> Result<(), String> {
+fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
+    cancel.is_some_and(|flag| flag.load(Ordering::SeqCst))
+}
+
+fn download_file(
+    url: &str,
+    destination: &Path,
+    log: &mut dyn FnMut(String),
+    cancel: Option<&AtomicBool>,
+) -> Result<(), String> {
+    if is_cancelled(cancel) {
+        return Err("已取消".to_string());
+    }
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)
             .map_err(|error| format!("无法创建下载目录 {}：{error}", parent.display()))?;
@@ -445,7 +460,7 @@ fn download_file(url: &str, destination: &Path, log: &mut dyn FnMut(String)) -> 
             .unwrap_or("download")
     ));
     emit(&mut *log, format!("下载 {url}"));
-    let status = Command::new("curl")
+    let mut child = Command::new("curl")
         .args([
             "-fL",
             "--retry",
@@ -464,8 +479,23 @@ fn download_file(url: &str, destination: &Path, log: &mut dyn FnMut(String)) -> 
         .arg(&part)
         .arg(url)
         .stdin(Stdio::null())
-        .status()
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
         .map_err(|error| format!("无法执行 curl：{error}"))?;
+    let status = loop {
+        if is_cancelled(cancel) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = fs::remove_file(&part);
+            return Err("已取消".to_string());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => thread::sleep(Duration::from_millis(100)),
+            Err(error) => return Err(format!("等待 curl 失败：{error}")),
+        }
+    };
     if !status.success() {
         let _ = fs::remove_file(&part);
         return Err(format!("下载失败：{url}"));
@@ -512,7 +542,11 @@ fn ensure_proton(
     version: &str,
     custom_dir: Option<&Path>,
     log: &mut dyn FnMut(String),
+    cancel: Option<&AtomicBool>,
 ) -> Result<PathBuf, String> {
+    if is_cancelled(cancel) {
+        return Err("已取消".to_string());
+    }
     if let Some((dir, _)) = find_installed_proton(custom_dir, Some(version)) {
         emit(
             &mut *log,
@@ -534,7 +568,7 @@ fn ensure_proton(
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| format!("{DWPROTON_DOWNLOAD_BASE}/dwproton-{version}/{asset}.tar.xz"));
     if !archive.is_file() {
-        download_file(&url, &archive, log)?;
+        download_file(&url, &archive, log, cancel)?;
     }
     let expected = env::var("WW_DWPROTON_SHA512")
         .ok()
@@ -620,18 +654,33 @@ fn wineboot_log_path() -> PathBuf {
     linux_home().join("logs").join("wineboot.log")
 }
 
-fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Result<ExitStatus, ()> {
+enum WaitError {
+    Timeout,
+    Cancelled,
+    Failed,
+}
+
+fn wait_with_timeout(
+    child: &mut Child,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<ExitStatus, WaitError> {
     let started = Instant::now();
     loop {
+        if is_cancelled(cancel) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(WaitError::Cancelled);
+        }
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
             Ok(None) => {}
-            Err(_) => return Err(()),
+            Err(_) => return Err(WaitError::Failed),
         }
         if started.elapsed() >= timeout {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(());
+            return Err(WaitError::Timeout);
         }
         thread::sleep(Duration::from_millis(50));
     }
@@ -643,7 +692,11 @@ fn run_logged(
     envs: &[(String, String)],
     log_path: &Path,
     timeout: Duration,
+    cancel: Option<&AtomicBool>,
 ) -> Result<bool, String> {
+    if is_cancelled(cancel) {
+        return Err("已取消".to_string());
+    }
     if let Some(parent) = log_path.parent() {
         fs::create_dir_all(parent).map_err(|error| format!("无法创建日志目录：{error}"))?;
     }
@@ -665,14 +718,16 @@ fn run_logged(
     let mut child = command
         .spawn()
         .map_err(|error| format!("无法执行 {}：{error}", program.display()))?;
-    match wait_with_timeout(&mut child, timeout) {
+    match wait_with_timeout(&mut child, timeout, cancel) {
         Ok(status) => Ok(status.success()),
-        Err(()) => Err(format!(
+        Err(WaitError::Cancelled) => Err("已取消".to_string()),
+        Err(WaitError::Timeout) => Err(format!(
             "{} 超时（{} 秒），日志：{}",
             program.display(),
             timeout.as_secs(),
             log_path.display()
         )),
+        Err(WaitError::Failed) => Err(format!("等待 {} 失败", program.display())),
     }
 }
 
@@ -835,7 +890,11 @@ fn init_prefix(
     prefix: &Path,
     rebuild: bool,
     log: &mut dyn FnMut(String),
+    cancel: Option<&AtomicBool>,
 ) -> Result<(), String> {
+    if is_cancelled(cancel) {
+        return Err("已取消".to_string());
+    }
     if rebuild && prefix.exists() {
         let backup = prefix.with_file_name(format!(
             "{}.backup-{}",
@@ -889,6 +948,7 @@ fn init_prefix(
             &envs,
             &log_path,
             Duration::from_secs(120),
+            cancel,
         )?;
         if !ok {
             return Err(format!("wineboot 失败，详见 {}", log_path.display()));
@@ -901,6 +961,7 @@ fn init_prefix(
                 &envs,
                 &log_path,
                 Duration::from_secs(30),
+                cancel,
             );
         }
         if !prefix_ready(prefix) {
@@ -930,6 +991,7 @@ fn init_prefix(
             &envs,
             &wineboot_log_path(),
             Duration::from_secs(15),
+            cancel,
         );
     }
     emit(&mut *log, format!("prefix 配置完成：{}", prefix.display()));
@@ -1018,16 +1080,29 @@ pub fn setup_linux(
     if !options.yes && !options.no_install {
         emit(&mut *log, "提示：安装过程不会自动调用 sudo 或系统包管理器");
     }
+    let cancel = options.cancel.as_deref();
+    if is_cancelled(cancel) {
+        return Err("已取消".to_string());
+    }
     let version = resolve_proton_version(settings, options, Some(log))?;
+    if is_cancelled(cancel) {
+        return Err("已取消".to_string());
+    }
     emit(&mut *log, format!("解析 dwproton 版本：{version}"));
     let custom_dir = if settings.proton_dir.trim().is_empty() {
         None
     } else {
         Some(expand_home(&settings.proton_dir))
     };
-    let proton = ensure_proton(&version, custom_dir.as_deref(), log)?;
+    let proton = ensure_proton(&version, custom_dir.as_deref(), log, cancel)?;
+    if is_cancelled(cancel) {
+        return Err("已取消".to_string());
+    }
     let detected = proton_dir_version(&proton).unwrap_or_else(|| version.clone());
-    init_prefix(&proton, &prefix, options.rebuild, log)?;
+    init_prefix(&proton, &prefix, options.rebuild, log, cancel)?;
+    if is_cancelled(cancel) {
+        return Err("已取消".to_string());
+    }
     verify_prefix(&proton, &prefix, log)?;
     emit(&mut *log, "Linux 运行环境安装完成");
     Ok(SetupOutcome {
