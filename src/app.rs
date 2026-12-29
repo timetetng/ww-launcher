@@ -793,11 +793,24 @@ impl LauncherView {
                     } else {
                         this.idle_secs = 0;
                     }
-                    let running = this
-                        .effective_path()
-                        .is_some_and(|path| runtime::game_running(&path, &this.settings));
+                    let path = this.effective_path();
+                    let was_running = this.game_running;
+                    let running = path
+                        .as_ref()
+                        .is_some_and(|path| runtime::game_running(path, &this.settings));
                     if running != this.game_running {
                         this.game_running = running;
+                        dirty = true;
+                    }
+                    if was_running
+                        && !running
+                        && !this.stopping_game
+                        && !this.launching
+                        && let Some(path) = path
+                        && runtime::take_restart_lock(&path)
+                    {
+                        this.push_log("launcher", "info", "检测到热补丁重启标记，正在重新启动游戏");
+                        this.launch_game(cx);
                         dirty = true;
                     }
                     if running {
@@ -3085,8 +3098,7 @@ fn spawn_game_log_tail(path: PathBuf, pid: u32, tx: Sender<UiMessage>) {
         let mut offset = fs::metadata(&path)
             .map(|meta| meta.len().saturating_sub(16 * 1024))
             .unwrap_or(0);
-        let mut last_len = offset;
-        let mut last_growth = Instant::now();
+        let mut dead_since: Option<Instant> = None;
         let mut carry = String::new();
         let deadline = Instant::now() + Duration::from_secs(30 * 60);
         loop {
@@ -3112,15 +3124,17 @@ fn spawn_game_log_tail(path: PathBuf, pid: u32, tx: Sender<UiMessage>) {
                         }
                     }
                 }
-                if len != last_len {
-                    last_len = len;
-                    last_growth = Instant::now();
-                }
             }
             let alive = Path::new("/proc").join(pid.to_string()).exists();
-            if (!alive && last_growth.elapsed() > Duration::from_secs(3))
-                || Instant::now() > deadline
-            {
+            if alive {
+                dead_since = None;
+            } else {
+                let since = *dead_since.get_or_insert_with(Instant::now);
+                if since.elapsed() > Duration::from_secs(1) {
+                    break;
+                }
+            }
+            if Instant::now() > deadline {
                 break;
             }
             thread::sleep(Duration::from_millis(250));

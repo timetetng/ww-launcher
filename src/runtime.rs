@@ -1325,7 +1325,26 @@ pub fn game_running(game_dir: &Path, settings: &AppSettings) -> bool {
     false
 }
 
+fn restart_lock_path(game_dir: &Path) -> PathBuf {
+    game_dir.join("Client/Saved/KRLauncherGameRestarting.lock")
+}
+
+pub fn take_restart_lock(game_dir: &Path) -> bool {
+    let path = restart_lock_path(game_dir);
+    if path.is_file() {
+        let _ = fs::remove_file(&path);
+        true
+    } else {
+        false
+    }
+}
+
+fn clear_restart_lock(game_dir: &Path) {
+    let _ = fs::remove_file(restart_lock_path(game_dir));
+}
+
 pub fn stop_game(game_dir: &Path, settings: &AppSettings) -> Result<usize, String> {
+    clear_restart_lock(game_dir);
     let prefix = prefix_dir(settings);
     let initial = collect_game_pids(game_dir, &prefix);
     if initial.is_empty() {
@@ -1374,6 +1393,7 @@ pub fn launch(
     if !game_dir.is_dir() {
         return Err(format!("游戏目录不存在：{}", game_dir.display()));
     }
+    clear_restart_lock(game_dir);
     let log_path = game_log_path();
     if let Some(parent) = log_path.parent() {
         fs::create_dir_all(parent).map_err(|error| format!("无法创建日志目录：{error}"))?;
@@ -1548,6 +1568,20 @@ mod tests {
         assert!(args.iter().any(|arg| arg == "-dx12"));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn consumes_restart_lock_once() {
+        let dir = env::temp_dir().join(format!("ww-runtime-restart-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let lock = restart_lock_path(&dir);
+        fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        fs::write(&lock, b"").unwrap();
+        assert!(lock.is_file());
+        assert!(take_restart_lock(&dir));
+        assert!(!lock.exists());
+        assert!(!take_restart_lock(&dir));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
