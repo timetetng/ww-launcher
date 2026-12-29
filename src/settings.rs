@@ -355,35 +355,33 @@ impl LauncherView {
                 }),
             )
             .child(chart);
-        let handles = handle_points
-            .into_iter()
-            .enumerate()
-            .map(|(index, (hx, hy))| {
-                div()
-                    .id(("bezier-handle", index))
-                    .absolute()
-                    .left(px(hx - 6.0))
-                    .top(px(hy - 6.0))
-                    .size(px(12.0))
-                    .rounded(px(3.0))
-                    .bg(t.input)
-                    .border_2()
-                    .border_color(t.accent)
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                            let current = motion::curve_points(
-                                &this.settings.tab_animation_curve,
-                                this.settings.tab_animation_bezier,
-                            );
-                            this.settings.tab_animation_bezier = current;
-                            this.settings.tab_animation_curve = "custom".into();
-                            this.bezier_drag = Some(index);
-                            cx.notify();
-                        }),
-                    )
-            });
+        let handles = handle_points.into_iter().enumerate().map(|(index, (hx, hy))| {
+            div()
+                .id(("bezier-handle", index))
+                .absolute()
+                .left(px(hx - 6.0))
+                .top(px(hy - 6.0))
+                .size(px(12.0))
+                .rounded(px(3.0))
+                .bg(t.input)
+                .border_2()
+                .border_color(t.accent)
+                .cursor_pointer()
+                .hover(move |style| style.bg(t.row_hover).border_color(t.accent_hover))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                        let current = motion::curve_points(
+                            &this.settings.tab_animation_curve,
+                            this.settings.tab_animation_bezier,
+                        );
+                        this.settings.tab_animation_bezier = current;
+                        this.settings.tab_animation_curve = "custom".into();
+                        this.bezier_drag = Some(index);
+                        cx.notify();
+                    }),
+                )
+        });
         let values = format!(
             "{:.2}, {:.2}, {:.2}, {:.2}",
             points[0], points[1], points[2], points[3]
@@ -675,7 +673,9 @@ impl LauncherView {
                                                     t.border
                                                 })
                                                 .cursor_pointer()
-                                                .hover(move |style| style.opacity(0.86))
+                                                .hover(move |style| {
+                                                    style.border_color(t.accent)
+                                                })
                                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                                     this.apply_theme_color(rgb, cx);
                                                 }))
@@ -1813,6 +1813,11 @@ impl LauncherView {
                             .gap(px(10.))
                             .when(active, |row| row.bg(t.selected))
                             .cursor_pointer()
+                            .hover(move |style| {
+                                style
+                                    .bg(if active { t.selected } else { t.chip_hover })
+                                    .border_color(t.accent.opacity(0.55))
+                            })
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.tier_open = false;
                                 if active {

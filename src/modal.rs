@@ -120,11 +120,15 @@ impl LauncherView {
                         dialog.child(
                             div()
                                 .id("confirm-remember")
+                                .rounded(px(8.))
+                                .px(px(6.))
+                                .py(px(4.))
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .gap(px(8.))
                                 .cursor_pointer()
+                                .hover(move |style| style.bg(t.row_hover))
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                     this.confirm_remember = !this.confirm_remember;
                                     cx.notify();

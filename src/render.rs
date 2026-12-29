@@ -77,7 +77,9 @@ impl LauncherView {
                     .gap(px(10.))
                     .cursor_pointer()
                     .when(active, |item| item.bg(t.primary_container))
-                    .when(!active, |item| item.hover(|style| style.bg(t.row_hover)))
+                    .when(!active, |item| {
+                        item.hover(move |style| style.bg(t.row_hover))
+                    })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.navigate(page, cx);
                     }))
@@ -304,7 +306,11 @@ impl LauncherView {
                             .items_center()
                             .gap(px(7.))
                             .cursor_pointer()
-                            .hover(|style| style.bg(t.chip_hover))
+                            .hover(move |style| {
+                                style
+                                    .bg(t.chip_hover)
+                                    .border_color(t.accent.opacity(0.6))
+                            })
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.open_backend_manager(cx);
                             }))
@@ -388,7 +394,7 @@ impl LauncherView {
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(t.error_container))
+                                    .hover(move |s| s.bg(t.error.opacity(0.20)))
                                     .on_click(|_: &ClickEvent, window, _| window.remove_window())
                                     .child(icon(AppIcon::Close, 14., t.text_secondary)),
                             ),

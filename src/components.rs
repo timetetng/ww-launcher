@@ -17,6 +17,22 @@ pub enum ButtonKind {
     Danger,
 }
 
+fn button_hover(kind: ButtonKind, t: Palette) -> (Hsla, Hsla) {
+    match kind {
+        ButtonKind::Filled => (t.accent_hover, t.accent),
+        ButtonKind::Tonal => (
+            t.primary_container.blend(t.accent.opacity(0.22)),
+            t.accent.opacity(0.62),
+        ),
+        ButtonKind::Outline => (t.row_hover, t.accent.opacity(0.6)),
+        ButtonKind::Text => (t.row_hover, t.accent.opacity(0.4)),
+        ButtonKind::Danger => (
+            t.error_container.blend(t.error.opacity(0.22)),
+            t.error,
+        ),
+    }
+}
+
 pub fn card(t: Palette) -> gpui_kit::Div {
     div()
         .rounded(px(24.))
@@ -70,28 +86,22 @@ pub fn button(
     disabled: bool,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let (bg, hover_bg, fg, border) = match kind {
-        ButtonKind::Filled => (t.accent, t.accent_hover, t.on_accent, t.accent),
+    let (bg, fg, border) = match kind {
+        ButtonKind::Filled => (t.accent, t.on_accent, t.accent),
         ButtonKind::Tonal => (
             t.primary_container,
-            t.secondary_container,
             t.on_primary_container,
             t.primary_container,
         ),
-        ButtonKind::Outline => (Hsla::from(rgba(0x00000000)), t.row_hover, t.text, t.border),
+        ButtonKind::Outline => (Hsla::from(rgba(0x00000000)), t.text, t.border),
         ButtonKind::Text => (
             Hsla::from(rgba(0x00000000)),
-            t.row_hover,
             t.accent,
             Hsla::from(rgba(0x00000000)),
         ),
-        ButtonKind::Danger => (
-            t.error_container,
-            t.error_container,
-            t.on_error_container,
-            t.error,
-        ),
+        ButtonKind::Danger => (t.error_container, t.on_error_container, t.error),
     };
+    let (hover_bg, hover_border) = button_hover(kind, t);
     div()
         .id(id)
         .h(px(40.))
@@ -108,7 +118,7 @@ pub fn button(
         .when(!disabled, |button| {
             button
                 .cursor_pointer()
-                .hover(move |style| style.bg(hover_bg))
+                .hover(move |style| style.bg(hover_bg).border_color(hover_border))
                 .on_click(on_click)
         })
         .when(disabled, |button| button.opacity(0.42))
@@ -129,28 +139,22 @@ pub fn small_button(
     disabled: bool,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let (bg, hover_bg, fg, border) = match kind {
-        ButtonKind::Filled => (t.accent, t.accent_hover, t.on_accent, t.accent),
+    let (bg, fg, border) = match kind {
+        ButtonKind::Filled => (t.accent, t.on_accent, t.accent),
         ButtonKind::Tonal => (
             t.primary_container,
-            t.secondary_container,
             t.on_primary_container,
             t.primary_container,
         ),
-        ButtonKind::Outline => (Hsla::from(rgba(0x00000000)), t.row_hover, t.text, t.border),
+        ButtonKind::Outline => (Hsla::from(rgba(0x00000000)), t.text, t.border),
         ButtonKind::Text => (
             Hsla::from(rgba(0x00000000)),
-            t.row_hover,
             t.accent,
             Hsla::from(rgba(0x00000000)),
         ),
-        ButtonKind::Danger => (
-            t.error_container,
-            t.error_container,
-            t.on_error_container,
-            t.error,
-        ),
+        ButtonKind::Danger => (t.error_container, t.on_error_container, t.error),
     };
+    let (hover_bg, hover_border) = button_hover(kind, t);
     div()
         .id(id)
         .h(px(32.))
@@ -166,7 +170,7 @@ pub fn small_button(
         .when(!disabled, |button| {
             button
                 .cursor_pointer()
-                .hover(move |style| style.bg(hover_bg))
+                .hover(move |style| style.bg(hover_bg).border_color(hover_border))
                 .on_click(on_click)
         })
         .when(disabled, |button| button.opacity(0.42))
@@ -195,21 +199,17 @@ pub fn icon_text_button(
         ButtonKind::Text => t.accent,
         ButtonKind::Outline => t.text,
     };
-    let (bg, hover_bg, border) = match button_kind {
-        ButtonKind::Filled => (t.accent, t.accent_hover, t.accent),
-        ButtonKind::Tonal => (
-            t.primary_container,
-            t.secondary_container,
-            t.primary_container,
-        ),
-        ButtonKind::Outline => (Hsla::from(rgba(0x00000000)), t.row_hover, t.border),
+    let (bg, border) = match button_kind {
+        ButtonKind::Filled => (t.accent, t.accent),
+        ButtonKind::Tonal => (t.primary_container, t.primary_container),
+        ButtonKind::Outline => (Hsla::from(rgba(0x00000000)), t.border),
         ButtonKind::Text => (
             Hsla::from(rgba(0x00000000)),
-            t.row_hover,
             Hsla::from(rgba(0x00000000)),
         ),
-        ButtonKind::Danger => (t.error_container, t.error_container, t.error),
+        ButtonKind::Danger => (t.error_container, t.error),
     };
+    let (hover_bg, hover_border) = button_hover(button_kind, t);
     div()
         .id(id)
         .h(px(36.))
@@ -225,7 +225,7 @@ pub fn icon_text_button(
         .when(!disabled, |button| {
             button
                 .cursor_pointer()
-                .hover(move |style| style.bg(hover_bg))
+                .hover(move |style| style.bg(hover_bg).border_color(hover_border))
                 .on_click(on_click)
         })
         .when(disabled, |button| button.opacity(0.42))
@@ -282,6 +282,14 @@ pub fn toggle_switch(
         .when(checked, |row| row.justify_end())
         .px(px(3.))
         .cursor_pointer()
+        .hover(move |style| {
+            let style = style.border_color(t.accent.opacity(0.6));
+            if checked {
+                style.bg(t.accent_hover)
+            } else {
+                style.bg(t.row_hover)
+            }
+        })
         .on_click(on_click)
         .child(div().size(px(18.)).rounded_full().bg(if checked {
             t.on_accent
@@ -318,11 +326,13 @@ pub fn segmented_option(
         .justify_center()
         .cursor_pointer()
         .hover(move |style| {
-            style.bg(if selected {
-                t.primary_container
-            } else {
-                t.row_hover
-            })
+            style
+                .bg(if selected {
+                    t.primary_container.blend(t.accent.opacity(0.16))
+                } else {
+                    t.row_hover
+                })
+                .border_color(t.accent.opacity(0.55))
         })
         .on_click(on_click)
         .child(

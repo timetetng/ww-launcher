@@ -196,7 +196,11 @@ impl LauncherView {
                             .items_center()
                             .gap(px(5.))
                             .cursor_pointer()
-                            .hover(move |style| style.bg(t.chip_hover))
+                            .hover(move |style| {
+                                style
+                                    .bg(t.chip_hover)
+                                    .border_color(t.accent.opacity(0.7))
+                            })
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.tier_open = !this.tier_open;
                                 if this.tier_open && this.effective_path().is_some() {
@@ -554,7 +558,9 @@ impl LauncherView {
                         .gap(px(5.))
                         .cursor_pointer()
                         .hover(move |style| {
-                            style.bg(if selected { t.selected } else { t.chip_hover })
+                            style
+                                .bg(if selected { t.selected } else { t.chip_hover })
+                                .border_color(t.accent.opacity(0.55))
                         })
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.select_server(index, cx);
@@ -633,7 +639,11 @@ impl LauncherView {
                         .items_center()
                         .gap(px(8.))
                         .cursor_pointer()
-                        .hover(move |style| style.bg(t.chip_hover))
+                        .hover(move |style| {
+                            style
+                                .bg(t.chip_hover)
+                                .border_color(t.accent.opacity(0.6))
+                        })
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.start_game_update(cx);
                         }))
@@ -684,7 +694,11 @@ impl LauncherView {
                     .when(running, |button| {
                         button
                             .cursor_pointer()
-                            .hover(move |style| style.bg(t.error.opacity(0.86)))
+                            .hover(move |style| {
+                                style
+                                    .bg(t.error.opacity(0.86))
+                                    .border_color(t.on_accent.opacity(0.55))
+                            })
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.ask_stop_game(cx);
                             }))
@@ -692,7 +706,20 @@ impl LauncherView {
                     .when(can_launch, |button| {
                         button
                             .cursor_pointer()
-                            .hover(move |style| style.bg(t.accent_hover))
+                            .hover(move |style| {
+                                style
+                                    .bg(t.accent_hover)
+                                    .border_color(t.accent)
+                                    .shadow(vec![
+                                        gpui_kit::BoxShadow::new(
+                                            px(0.),
+                                            px(22.),
+                                            t.accent_hover.opacity(0.68),
+                                        )
+                                        .blur_radius(px(44.))
+                                        .spread_radius(px(-20.)),
+                                    ])
+                            })
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.launch_game(cx);
                             }))
