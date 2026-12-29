@@ -52,8 +52,8 @@ fn hex(rgb: Rgb, alpha: u8) -> Hsla {
     ))
 }
 
-fn white(alpha: u8) -> Hsla {
-    Hsla::from(rgba(0xFFFFFF00 | alpha as u32))
+fn mix_white(color: Hsla, amount: f32) -> Hsla {
+    color.blend(Hsla::from(rgba(0xFFFFFFFF)).opacity(amount))
 }
 
 impl Palette {
@@ -66,15 +66,17 @@ impl Palette {
         let nv = &palettes.neutral_variant;
         let t3 = &palettes.tertiary;
 
+        let accent = hex(p.tone(90), 255);
+        let accent_hover = mix_white(accent, 0.26);
         Self {
             ink: hex(n.tone(6), 255),
             panel: hex(n.tone(10), 178),
             panel_strong: hex(n.tone(8), 220),
-            chip_hover: hex(nv.tone(25), 204),
+            chip_hover: accent.opacity(0.18),
             border: hex(nv.tone(80), 56),
             border_soft: hex(nv.tone(80), 30),
-            accent: hex(p.tone(90), 255),
-            accent_hover: hex(p.tone(95), 255),
+            accent,
+            accent_hover,
             gold: hex(t3.tone(85), 255),
             on_accent: hex(p.tone(16), 255),
             text: hex(n.tone(98), 255),
@@ -83,7 +85,7 @@ impl Palette {
             text_faint: hex(n.tone(62), 255),
             selected: hex(p.tone(32), 186),
             selected_border: hex(p.tone(72), 150),
-            row_hover: white(16),
+            row_hover: accent.opacity(0.10),
             nav: hex(n.tone(5), 240),
             input: hex(n.tone(15), 225),
             surface_dim: hex(n.tone(8), 205),

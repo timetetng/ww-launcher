@@ -395,6 +395,7 @@ impl LauncherView {
                 .border_2()
                 .border_color(t.accent)
                 .cursor_pointer()
+                .hover(move |style| style.bg(t.row_hover).border_color(t.accent_hover))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _: &MouseDownEvent, _, cx| {
@@ -702,7 +703,9 @@ impl LauncherView {
                                                     t.border
                                                 })
                                                 .cursor_pointer()
-                                                .hover(move |style| style.opacity(0.86))
+                                                .hover(move |style| {
+                                                    style.border_color(t.accent)
+                                                })
                                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                                     this.apply_theme_color(rgb, cx);
                                                 }))
@@ -1658,6 +1661,11 @@ impl LauncherView {
                             .gap(px(10.))
                             .when(active, |row| row.bg(t.selected))
                             .cursor_pointer()
+                            .hover(move |style| {
+                                style
+                                    .bg(if active { t.selected } else { t.chip_hover })
+                                    .border_color(t.accent.opacity(0.55))
+                            })
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.tier_open = false;
                                 if active {

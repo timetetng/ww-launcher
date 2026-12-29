@@ -168,7 +168,7 @@ impl LauncherView {
             .cursor_pointer()
             .border_1()
             .border_color(t.border)
-            .hover(move |style| style.opacity(0.85))
+            .hover(move |style| style.border_color(t.accent))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.open_external(PROFILE_URL, cx);
             }))
@@ -277,7 +277,7 @@ impl LauncherView {
                                         AppIcon::Github,
                                         18.,
                                         t,
-                                        t.row_hover,
+                                        t.chip_hover,
                                         cx.listener(|this, _: &ClickEvent, _, cx| {
                                             this.open_external(REPO_URL, cx);
                                         }),

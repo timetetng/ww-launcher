@@ -254,18 +254,28 @@ impl LauncherView {
                     .items_center()
                     .justify_center()
                     .when(selectable, |checkbox| {
-                        checkbox.cursor_pointer().on_click(cx.listener(
-                            move |this, _: &ClickEvent, _, cx| {
-                                if let Some(index) =
-                                    this.selected_clean.iter().position(|item| item == &key)
-                                {
-                                    this.selected_clean.remove(index);
+                        checkbox
+                            .cursor_pointer()
+                            .hover(move |style| {
+                                let style = style.border_color(t.accent.opacity(0.7));
+                                if selected {
+                                    style.bg(t.accent_hover)
                                 } else {
-                                    this.selected_clean.push(key.clone());
+                                    style.bg(t.row_hover)
                                 }
-                                cx.notify();
-                            },
-                        ))
+                            })
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| {
+                                    if let Some(index) =
+                                        this.selected_clean.iter().position(|item| item == &key)
+                                    {
+                                        this.selected_clean.remove(index);
+                                    } else {
+                                        this.selected_clean.push(key.clone());
+                                    }
+                                    cx.notify();
+                                },
+                            ))
                     })
                     .when(selected, |checkbox| {
                         checkbox.child(icon(AppIcon::Check, 14., t.on_accent))
