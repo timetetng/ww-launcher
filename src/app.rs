@@ -27,7 +27,10 @@ use crate::model::{
 use crate::motion;
 use crate::onboarding::OnboardingState;
 use crate::runtime::{self, SetupOptions};
-use crate::theme::{Palette, extract_palette, fallback_palette, palette_from_rgb, parse_hex_color};
+use crate::theme::{
+    Palette, builtin_theme, extract_palette, fallback_palette, palette_from_rgb, palette_from_theme,
+    parse_hex_color,
+};
 use crate::wallpaper::{self, CustomImage, WallpaperPackStatus, WallpaperProgress};
 
 pub const SANS: &str = "Noto Sans CJK SC";
@@ -171,6 +174,7 @@ const BACKEND_POLL_INTERVAL: Duration = Duration::from_millis(80);
 const WAVE_INTERVAL: Duration = Duration::from_millis(40);
 const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(300);
 const TOAST_DURATION: Duration = Duration::from_millis(3200);
+const ACTIVITY_LINGER: Duration = Duration::from_millis(2800);
 pub const TIER_LABELS: [(&str, &str); 3] = [("SD", "流畅"), ("HD", "高清"), ("UHD", "极致")];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -448,6 +452,7 @@ pub struct LauncherView {
     pub download_tier: usize,
     pub tier_index: usize,
     pub tier_open: bool,
+    pub nav_menu_open: bool,
     pub page: Page,
     pub previous_page: Option<Page>,
     pub page_anim_seq: u64,
@@ -508,6 +513,8 @@ pub struct LauncherView {
     pub ui_tx: Sender<UiMessage>,
     pub last_log: Option<String>,
     pub logs: VecDeque<LogLine>,
+    pub activity_error: bool,
+    pub activity_visible_until: Option<Instant>,
     pub cancel_requested: bool,
     pub progress: Option<ProgressView>,
     pub progress_tasks: HashMap<u64, ProgressView>,
@@ -530,7 +537,9 @@ impl LauncherView {
             .iter()
             .map(|(key, title, subtitle, rel)| {
                 let path = asset(rel);
-                let palette = extract_palette(&path);
+                let palette = builtin_theme(key)
+                    .map(|theme| palette_from_theme(&theme))
+                    .unwrap_or_else(|| extract_palette(&path));
                 Wallpaper {
                     key: (*key).to_string(),
                     title: (*title).to_string(),
@@ -702,6 +711,7 @@ impl LauncherView {
             download_tier: 1,
             tier_index: 0,
             tier_open: false,
+            nav_menu_open: false,
             page,
             previous_page: None,
             page_anim_seq: 0,
@@ -762,6 +772,8 @@ impl LauncherView {
             ui_tx,
             last_log: None,
             logs: VecDeque::new(),
+            activity_error: false,
+            activity_visible_until: None,
             cancel_requested: false,
             progress: None,
             progress_tasks: HashMap::new(),
@@ -818,6 +830,24 @@ impl LauncherView {
                     {
                         this.toast = None;
                         dirty = true;
+                    }
+                    if !this.logs.is_empty() {
+                        if this.activity_engaged() {
+                            if this.activity_visible_until.take().is_some() {
+                                dirty = true;
+                            }
+                        } else if this.activity_error {
+                            this.activity_visible_until = None;
+                        } else {
+                            let deadline = *this.activity_visible_until.get_or_insert_with(|| {
+                                Instant::now() + ACTIVITY_LINGER
+                            });
+                            if Instant::now() >= deadline {
+                                this.logs.clear();
+                                this.activity_visible_until = None;
+                                dirty = true;
+                            }
+                        }
                     }
                     if dirty {
                         cx.notify();
@@ -964,13 +994,16 @@ impl LauncherView {
         if let Some(items) = crate::ops::installed_wallpaper_pack_items(&self.wallpaper_pack) {
             return items
                 .into_iter()
-                .map(|item| Wallpaper {
-                    key: format!("pack:{}", item.id),
-                    title: item.title.clone(),
-                    subtitle: item.tab.clone(),
-                    path: item.path.clone(),
-                    palette: palette_from_rgb(item.accent),
-                    palette_ready: true,
+                .map(|item| {
+                    let palette = item.theme.as_ref().map(palette_from_theme);
+                    Wallpaper {
+                        key: format!("pack:{}", item.id),
+                        title: item.title.clone(),
+                        subtitle: item.tab.clone(),
+                        path: item.path.clone(),
+                        palette: palette.unwrap_or_else(fallback_palette),
+                        palette_ready: item.theme.is_some(),
+                    }
                 })
                 .collect();
         }
@@ -1364,12 +1397,30 @@ impl LauncherView {
         cx.notify();
     }
 
-    pub fn push_log(&mut self, source: &'static str, _level: &str, message: impl Into<String>) {
+    pub fn activity_engaged(&self) -> bool {
+        self.cancel_available()
+            || self.launching
+            || self.stopping_game
+            || self.tool_updating
+            || self.log_busy
+            || self.progress.is_some()
+    }
+
+    pub fn clear_activity(&mut self, cx: &mut Context<Self>) {
+        self.logs.clear();
+        self.activity_error = false;
+        self.activity_visible_until = None;
+        cx.notify();
+    }
+
+    pub fn push_log(&mut self, source: &'static str, level: &str, message: impl Into<String>) {
         let message = message.into();
         let message = message.trim();
         if message.is_empty() {
             return;
         }
+        self.activity_error = level == "error";
+        self.activity_visible_until = None;
         self.last_log = Some(message.to_string());
         self.logs.push_back(LogLine {
             source,
@@ -1528,6 +1579,7 @@ impl LauncherView {
     pub fn open_modal(&mut self, modal: Modal, cx: &mut Context<Self>) {
         self.modal = modal;
         self.tier_open = false;
+        self.nav_menu_open = false;
         cx.notify();
     }
 
@@ -1541,6 +1593,7 @@ impl LauncherView {
         let animate =
             previous != page && self.settings.tab_animation && !self.settings.reduce_motion;
         self.page = page;
+        self.nav_menu_open = false;
         if animate {
             self.previous_page = Some(previous);
             self.page_anim_seq += 1;
@@ -3096,9 +3149,7 @@ impl LauncherView {
 
     pub fn apply_backend_event(&mut self, event: BackendEvent) {
         match event {
-            BackendEvent::Ready { version, .. } => {
-                self.push_log("ww-manager", "info", format!("ww-manager {version} 已就绪"));
-            }
+            BackendEvent::Ready { .. } => {}
             BackendEvent::Log { level, message, .. } => {
                 self.push_log("ww-manager", &level, message);
             }
