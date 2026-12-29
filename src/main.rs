@@ -1,6 +1,7 @@
 mod about;
 mod app;
 mod clean;
+mod cli;
 mod components;
 mod home;
 mod icons;
@@ -8,6 +9,7 @@ mod install;
 mod modal;
 mod model;
 mod motion;
+mod ops;
 mod render;
 mod runtime;
 mod settings;
@@ -19,6 +21,10 @@ use gpui_kit::*;
 use app::LauncherView;
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        std::process::exit(i32::from(cli::run(args)));
+    }
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {

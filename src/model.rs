@@ -1,6 +1,6 @@
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -121,74 +121,84 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
-    pub fn load() -> Self {
-        let path = settings_path();
-        let Ok(text) = fs::read_to_string(&path) else {
-            return Self::default();
-        };
-        let mut settings: Self = serde_json::from_str(&text).unwrap_or_default();
-        settings.rotate_secs = settings.rotate_secs.clamp(5, 300);
-        if !matches!(settings.start_page.as_str(), "home" | "install") {
-            settings.start_page = "home".into();
+    pub fn normalize(&mut self) {
+        self.rotate_secs = self.rotate_secs.clamp(5, 300);
+        if !matches!(self.start_page.as_str(), "home" | "install") {
+            self.start_page = "home".into();
         }
-        if !matches!(settings.progress_style.as_str(), "material" | "water") {
-            settings.progress_style = "water".into();
+        if !matches!(self.progress_style.as_str(), "material" | "water") {
+            self.progress_style = "water".into();
         }
-        if !matches!(settings.theme_mode.as_str(), "wallpaper" | "custom") {
-            settings.theme_mode = "wallpaper".into();
+        if !matches!(self.theme_mode.as_str(), "wallpaper" | "custom") {
+            self.theme_mode = "wallpaper".into();
         }
-        if settings.ui_font.trim().is_empty() {
-            settings.ui_font = "Noto Sans CJK SC".into();
+        if self.ui_font.trim().is_empty() {
+            self.ui_font = "Noto Sans CJK SC".into();
         }
-        if settings.data_font.trim().is_empty() {
-            settings.data_font = "JetBrainsMono NF".into();
+        if self.data_font.trim().is_empty() {
+            self.data_font = "JetBrainsMono NF".into();
         }
-        settings.glass_opacity = settings.glass_opacity.clamp(30, 100);
-        settings.background_brightness = settings.background_brightness.clamp(20, 100);
-        settings.background_blur = settings.background_blur.min(32);
+        self.glass_opacity = self.glass_opacity.clamp(30, 100);
+        self.background_brightness = self.background_brightness.clamp(20, 100);
+        self.background_blur = self.background_blur.min(32);
         if !matches!(
-            settings.tab_animation_curve.as_str(),
+            self.tab_animation_curve.as_str(),
             "jelly" | "custom" | "bezier-out" | "bezier-in-out" | "bezier-in" | "linear"
         ) {
-            settings.tab_animation_curve = "custom".into();
+            self.tab_animation_curve = "custom".into();
         }
-        let bezier = settings.tab_animation_bezier;
+        let bezier = self.tab_animation_bezier;
         if bezier.iter().any(|value| !value.is_finite()) {
-            settings.tab_animation_bezier = [0.34, 1.56, 0.64, 1.0];
+            self.tab_animation_bezier = [0.34, 1.56, 0.64, 1.0];
         } else {
-            settings.tab_animation_bezier = [
+            self.tab_animation_bezier = [
                 bezier[0].clamp(0.0, 1.0),
                 bezier[1].clamp(-1.0, 2.0),
                 bezier[2].clamp(0.0, 1.0),
                 bezier[3].clamp(-1.0, 2.0),
             ];
         }
-        settings.tab_animation_speed = settings.tab_animation_speed.clamp(50, 200);
-        if crate::theme::parse_hex_color(&settings.theme_color).is_none() {
-            settings.theme_color = "#7FE0E6".into();
+        self.tab_animation_speed = self.tab_animation_speed.clamp(50, 200);
+        if crate::theme::parse_hex_color(&self.theme_color).is_none() {
+            self.theme_color = "#7FE0E6".into();
         }
-        if !matches!(settings.wallpaper_source.as_str(), "official" | "custom") {
-            settings.wallpaper_source = "official".into();
+        if !matches!(self.wallpaper_source.as_str(), "official" | "custom") {
+            self.wallpaper_source = "official".into();
         }
         let custom_valid = matches!(
-            settings.custom_wallpaper_kind.as_deref(),
+            self.custom_wallpaper_kind.as_deref(),
             Some("file" | "directory")
-        ) && settings
+        ) && self
             .custom_wallpaper_path
             .as_deref()
             .is_some_and(|path| !path.trim().is_empty());
         if !custom_valid {
-            settings.custom_wallpaper_kind = None;
-            settings.custom_wallpaper_path = None;
-            if settings.wallpaper_source == "custom" {
-                settings.wallpaper_source = "official".into();
+            self.custom_wallpaper_kind = None;
+            self.custom_wallpaper_path = None;
+            if self.wallpaper_source == "custom" {
+                self.wallpaper_source = "official".into();
             }
         }
+    }
+
+    pub fn load() -> Self {
+        Self::load_from(&settings_path())
+    }
+
+    pub fn load_from(path: &Path) -> Self {
+        let Ok(text) = fs::read_to_string(path) else {
+            return Self::default();
+        };
+        let mut settings: Self = serde_json::from_str(&text).unwrap_or_default();
+        settings.normalize();
         settings
     }
 
     pub fn save(&self) -> Result<(), String> {
-        let path = settings_path();
+        self.save_to(&settings_path())
+    }
+
+    pub fn save_to(&self, path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|error| format!("无法创建配置目录 {}：{error}", parent.display()))?;
@@ -197,9 +207,153 @@ impl AppSettings {
             .map_err(|error| format!("无法序列化应用设置：{error}"))?;
         let tmp = path.with_extension("json.tmp");
         fs::write(&tmp, text).map_err(|error| format!("无法写入 {}：{error}", tmp.display()))?;
-        fs::rename(&tmp, &path).map_err(|error| format!("无法保存 {}：{error}", path.display()))?;
+        fs::rename(&tmp, path).map_err(|error| format!("无法保存 {}：{error}", path.display()))?;
         Ok(())
     }
+}
+
+pub fn config_values(settings: &AppSettings) -> Result<serde_json::Map<String, Value>, String> {
+    let value = serde_json::to_value(settings)
+        .map_err(|error| format!("无法序列化应用设置：{error}"))?;
+    value
+        .as_object()
+        .cloned()
+        .ok_or_else(|| "应用设置不是 JSON 对象".to_string())
+}
+
+fn config_known_key(key: &str) -> Result<(), String> {
+    let defaults = serde_json::to_value(AppSettings::default())
+        .map_err(|error| format!("无法序列化默认设置：{error}"))?;
+    if defaults
+        .as_object()
+        .is_some_and(|map| map.contains_key(key))
+    {
+        Ok(())
+    } else {
+        Err(format!("未知配置项：{key}"))
+    }
+}
+
+pub fn config_get_value(settings: &AppSettings, key: &str) -> Result<Value, String> {
+    config_known_key(key)?;
+    config_values(settings)?
+        .get(key)
+        .cloned()
+        .ok_or_else(|| format!("未知配置项：{key}"))
+}
+
+fn parse_config_value(current: &Value, raw: &str) -> Result<Value, String> {
+    match current {
+        Value::Bool(_) => match raw.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "on" => Ok(Value::Bool(true)),
+            "false" | "0" | "no" | "off" => Ok(Value::Bool(false)),
+            other => Err(format!("应为布尔值（true/false）：{other}")),
+        },
+        Value::Number(number) => {
+            let trimmed = raw.trim();
+            if number.is_u64() {
+                let parsed: u64 = trimmed
+                    .parse()
+                    .map_err(|_| format!("应为非负整数：{trimmed}"))?;
+                Ok(Value::Number(parsed.into()))
+            } else {
+                let parsed: f64 = trimmed
+                    .parse()
+                    .map_err(|_| format!("应为数字：{trimmed}"))?;
+                serde_json::Number::from_f64(parsed)
+                    .map(Value::Number)
+                    .ok_or_else(|| format!("数字无效：{trimmed}"))
+            }
+        }
+        Value::String(_) => Ok(Value::String(raw.to_string())),
+        Value::Null => {
+            if raw.trim().eq_ignore_ascii_case("null") {
+                Ok(Value::Null)
+            } else {
+                Ok(Value::String(raw.to_string()))
+            }
+        }
+        Value::Array(_) => {
+            let trimmed = raw.trim();
+            if trimmed.starts_with('[') {
+                serde_json::from_str(trimmed).map_err(|error| format!("应为 JSON 数组：{error}"))
+            } else {
+                let items = trimmed
+                    .split(',')
+                    .map(|part| {
+                        let part = part.trim();
+                        if let Ok(integer) = part.parse::<i64>() {
+                            return Ok(Value::from(integer));
+                        }
+                        if let Ok(float) = part.parse::<f64>() {
+                            return serde_json::Number::from_f64(float)
+                                .map(Value::Number)
+                                .ok_or_else(|| "数字无效".to_string());
+                        }
+                        Err(format!("应为数字列表：{part}"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(Value::Array(items))
+            }
+        }
+        Value::Object(_) => serde_json::from_str(raw.trim())
+            .map_err(|error| format!("应为 JSON 对象：{error}")),
+    }
+}
+
+pub fn config_set_value(
+    settings: &mut AppSettings,
+    key: &str,
+    raw: &str,
+) -> Result<Value, String> {
+    let map = config_values(settings)?;
+    let current = map
+        .get(key)
+        .ok_or_else(|| format!("未知配置项：{key}"))?;
+    let value = parse_config_value(current, raw)
+        .map_err(|error| format!("配置值无效（{key}）：{error}"))?;
+    let requested = value.clone();
+    let mut next_map = map;
+    next_map.insert(key.to_string(), value);
+    let mut next: AppSettings = serde_json::from_value(Value::Object(next_map))
+        .map_err(|error| format!("配置值无效（{key}）：{error}"))?;
+    next.normalize();
+    let actual = config_get_value(&next, key)?;
+    let allow_adjustment = matches!(requested, Value::Number(_) | Value::Array(_));
+    if !allow_adjustment && actual != requested {
+        return Err(format!(
+            "配置项无效（{key}）：请求 {}，校验后为 {}；相互依赖的壁纸配置请使用 wallpaper set",
+            display_value(&requested),
+            display_value(&actual)
+        ));
+    }
+    *settings = next;
+    Ok(actual)
+}
+
+pub fn config_unset_at(path: &Path, key: &str) -> Result<(), String> {
+    config_known_key(key)?;
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("无法读取 {}：{error}", path.display())),
+    };
+    let mut value: Value = serde_json::from_str(&text)
+        .map_err(|error| format!("配置文件不是有效 JSON：{error}"))?;
+    let Some(map) = value.as_object_mut() else {
+        return Err("配置文件根节点不是 JSON 对象".into());
+    };
+    map.remove(key);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("无法创建配置目录 {}：{error}", parent.display()))?;
+    }
+    let text = serde_json::to_string_pretty(&value)
+        .map_err(|error| format!("无法序列化配置文件：{error}"))?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, text).map_err(|error| format!("无法写入 {}：{error}", tmp.display()))?;
+    fs::rename(&tmp, path).map_err(|error| format!("无法保存 {}：{error}", path.display()))?;
+    Ok(())
 }
 
 pub fn settings_path() -> PathBuf {

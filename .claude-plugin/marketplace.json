@@ -1,0 +1,24 @@
+{
+  "name": "ww-launcher",
+  "description": "Agent skill for the ww-launcher CLI on Linux.",
+  "owner": {
+    "name": "timetetng",
+    "url": "https://github.com/timetetng"
+  },
+  "plugins": [
+    {
+      "name": "ww-launcher",
+      "source": "./",
+      "skills": ["./skills/ww-launcher"],
+      "strict": false,
+      "version": "0.2.0",
+      "description": "Manage the ww-launcher CLI and ww-manager backend from an agent or shell.",
+      "author": {
+        "name": "timetetng",
+        "url": "https://github.com/timetetng"
+      },
+      "category": "gaming",
+      "tags": ["wuthering-waves", "ww-launcher", "cli", "linux"]
+    }
+  ]
+}

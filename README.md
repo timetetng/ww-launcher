@@ -20,6 +20,8 @@ ww-launcher（潮汐驾驶台）是本人使用低端[溜溜梅](https://cubk.cn
 - 游戏资源下载与清晰度档位（流畅 / 高清 / 极致）、增量更新、校验与清理等 ww-manager 已经实现的功能
 - 壁纸：官方壁纸包、自定义图片、定时轮换，按当前壁纸动态取色
 - ww-manager 后端更新与配置
+- 命令行模式：覆盖 GUI 主要操作，面向 agent 与脚本提供 `--json`、非交互和可区分退出码
+- Agent skill：`skills/ww-launcher/SKILL.md`，可安装到多种 Agent Skills 兼容客户端
 
 ## 安装
 
@@ -45,6 +47,38 @@ cd ww-launcher
 cargo build --release
 install -Dm755 target/release/ww-launcher ~/.local/bin/ww-launcher
 ```
+
+## 命令行模式
+
+`ww-launcher` 不带参数启动 GUI；带子命令时进入 CLI，不初始化窗口，无显示环境也能运行。CLI 与 GUI 共用业务逻辑，后端通过 `ww serve --stdio` 通信。
+
+```bash
+ww-launcher status
+ww-launcher game launch --tier hd
+ww-launcher --json game update --check
+ww-launcher --help
+```
+
+默认输出人类可读文本；全局 `--json` 时 stdout 只输出单个 JSON，进度与日志写入 stderr。退出码 `0` 为成功、`1` 为运行失败、`2` 为参数错误。全程非交互，修改或破坏性操作需要 `--yes`；壁纸 CLI 仅覆盖设置与壁纸包，纯视觉效果只在 GUI 提供。
+
+完整命令、参数与 JSON 字段见 [`skills/ww-launcher/SKILL.md`](skills/ww-launcher/SKILL.md)。
+
+### Agent skill 安装
+
+仓库遵循 [Agent Skills](https://agentskills.io) 目录规范。使用 `npx skills` 安装到各支持的客户端，或运行仓库自带脚本自动检测本机 agent：
+
+```bash
+npx skills add timetetng/ww-launcher --skill ww-launcher -g
+./skills/install.sh
+```
+
+无需克隆仓库时可直接运行：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/timetetng/ww-launcher/main/skills/install.sh | bash
+```
+
+`skills/install.sh --help` 查看 `--agent`、`--dir`、`--project` 等选项。
 
 ## 构建
 
@@ -75,7 +109,9 @@ cargo test
 
 | 路径 | 职责 |
 | --- | --- |
-| `src/main.rs` | 入口与窗口参数 |
+| `src/main.rs` | 入口：无参数启动窗口，带子命令进入 CLI |
+| `src/cli.rs` | CLI 参数解析、命令分发与输出 |
+| `src/ops.rs` | CLI 与 GUI 共用的业务操作 |
 | `src/app.rs` | 状态、UiMessage 通道与交互 |
 | `src/render.rs` | 页面 / 顶栏 / 侧边栏渲染 |
 | `src/settings.rs` | 设置页 |
@@ -87,6 +123,9 @@ cargo test
 | `src/theme.rs` | 配色与调色板提取 |
 | `src/motion.rs` | 页面切换与贝塞尔动效 |
 | `src/components.rs` / `src/icons.rs` | 基础组件与内嵌 SVG 图标 |
+| `skills/ww-launcher/` | Agent skill（SKILL.md） |
+| `skills/install.sh` | Agent skill 安装脚本 |
+| `.claude-plugin/marketplace.json` | Claude Code 插件市场清单 |
 
 ### 更新检查
 

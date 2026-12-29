@@ -909,14 +909,7 @@ impl LauncherView {
                 })
                 .collect();
         }
-        if self.wallpaper_pack.installed_count > 0 {
-            let mut items: Vec<_> = self
-                .wallpaper_pack
-                .items
-                .iter()
-                .filter(|item| item.installed)
-                .collect();
-            items.sort_by_key(|item| item.order);
+        if let Some(items) = crate::ops::installed_wallpaper_pack_items(&self.wallpaper_pack) {
             return items
                 .into_iter()
                 .map(|item| Wallpaper {
@@ -984,15 +977,7 @@ impl LauncherView {
         raw: &str,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let resolved = wallpaper::resolve_user_path(raw);
-        let path =
-            fs::canonicalize(&resolved).map_err(|_| "找不到选择的图片或目录。".to_string())?;
-        let images = wallpaper::validate_custom(kind, &path)?;
-        let mut next = self.settings.clone();
-        next.custom_wallpaper_kind = Some(kind.to_string());
-        next.custom_wallpaper_path = Some(path.to_string_lossy().into_owned());
-        next.wallpaper_source = "custom".into();
-        next.wallpaper = None;
+        let (next, images) = crate::ops::prepare_custom_wallpaper(&self.settings, kind, raw)?;
         next.save()?;
         self.settings = next;
         self.custom_images = images;
@@ -1202,10 +1187,7 @@ impl LauncherView {
 
     pub fn clear_custom_wallpaper(&mut self, cx: &mut Context<Self>) {
         let mut next = self.settings.clone();
-        next.wallpaper_source = "official".into();
-        next.custom_wallpaper_kind = None;
-        next.custom_wallpaper_path = None;
-        next.wallpaper = None;
+        crate::ops::clear_custom_wallpaper(&mut next);
         if let Err(error) = next.save() {
             self.notify_error(error);
             cx.notify();
@@ -1557,10 +1539,7 @@ impl LauncherView {
         let Some(check) = &self.update_check else {
             return false;
         };
-        if !check.game_update_predownload {
-            return true;
-        }
-        check.maintenance_end.is_some_and(|end| unix_now() >= end)
+        crate::ops::game_update_should_apply(check, crate::ops::unix_now())
     }
 
     pub(crate) fn game_update_offer(&self) -> Option<(String, String)> {
@@ -1604,39 +1583,19 @@ impl LauncherView {
             self.check_updates(cx);
             return;
         };
-        if !check.game_update_available {
-            return;
-        }
-        let apply_now = self.game_update_should_apply();
-        if check.game_update_cached && !apply_now {
-            self.notify_ok("更新包已合并，等待维护结束后再点击应用");
-            cx.notify();
-            return;
-        }
-        let skip_download = check.game_update_cached;
-        let action = if skip_download {
-            "apply".to_string()
-        } else if apply_now {
-            "update".to_string()
-        } else {
-            "download".to_string()
+        let plan = match crate::ops::game_update_plan(&check, crate::ops::unix_now()) {
+            crate::ops::GameUpdateDecision::NotAvailable => return,
+            crate::ops::GameUpdateDecision::Waiting => {
+                self.notify_ok("更新包已合并，等待维护结束后再点击应用");
+                cx.notify();
+                return;
+            }
+            crate::ops::GameUpdateDecision::Run(plan) => plan,
         };
-        self.incremental_busy = Some(action.clone());
+        self.incremental_busy = Some(plan.action().to_string());
         let tx = self.ui_tx.clone();
         thread::spawn(move || {
-            let result = if skip_download {
-                client.incremental(&path, "apply", false, None, true)
-            } else {
-                client
-                    .incremental(&path, "download", false, None, false)
-                    .and_then(|value| {
-                        if apply_now {
-                            client.incremental(&path, "apply", false, None, true)
-                        } else {
-                            Ok(value)
-                        }
-                    })
-            };
+            let (action, result) = crate::ops::execute_game_update(&client, &path, plan);
             let _ = tx.send(UiMessage::Incremental { action, result });
         });
         cx.notify();
@@ -1785,17 +1744,7 @@ impl LauncherView {
             return;
         };
         let settings = self.settings.clone();
-        let tier = self
-            .status
-            .as_ref()
-            .and_then(|status| status.active_tier.clone())
-            .or_else(|| {
-                self.resources.as_ref().and_then(|rows| {
-                    rows.iter()
-                        .find(|row| row.installed())
-                        .map(|row| row.tier.to_ascii_lowercase())
-                })
-            });
+        let tier = crate::ops::launch_tier(self.status.as_ref(), self.resources.as_deref());
         self.launching = true;
         self.game_launch_started = Some(Instant::now());
         let tx = self.ui_tx.clone();
@@ -1863,18 +1812,20 @@ impl LauncherView {
             cx.notify();
             return;
         };
-        let resource = self
-            .resources
-            .as_ref()
-            .and_then(|rows| rows.iter().find(|row| row.tier.eq_ignore_ascii_case(tier)));
-        let state = resource.map(|row| row.state.as_str()).unwrap_or("missing");
-        let force = false;
-        let force_md5 = state == "unverified";
         let tier_owned = tier.to_string();
+        let resources = self.resources.clone();
         self.tier_busy = Some(tier_owned.clone());
         let tx = self.ui_tx.clone();
         thread::spawn(move || {
-            let result = client.resource_install(&path, &tier_owned, None, force_md5, force);
+            let result = crate::ops::install_resource(
+                &client,
+                &path,
+                &tier_owned,
+                resources.as_deref(),
+                false,
+                None,
+                None,
+            );
             let _ = tx.send(UiMessage::TierAction {
                 tier: tier_owned,
                 result,
@@ -2355,19 +2306,8 @@ impl LauncherView {
                 self.modal = Modal::None;
                 let tx = self.ui_tx.clone();
                 thread::spawn(move || {
-                    let mut deleted = 0usize;
-                    for (key, server) in targets {
-                        match client.clean_delete(&path, &key, true, server.as_deref()) {
-                            Ok(_) => deleted += 1,
-                            Err(error) => {
-                                let _ = tx.send(UiMessage::CleanDone(Err(error)));
-                                return;
-                            }
-                        }
-                    }
-                    let _ = tx.send(UiMessage::CleanDone(Ok(serde_json::json!({
-                        "deleted": deleted
-                    }))));
+                    let result = crate::ops::delete_clean_targets(&client, &path, &targets);
+                    let _ = tx.send(UiMessage::CleanDone(result));
                 });
                 cx.notify();
             }
@@ -3044,13 +2984,6 @@ fn spawn_config(client: BackendClient, tx: Sender<UiMessage>) {
         let result = client.config_list();
         let _ = tx.send(UiMessage::Config(result));
     });
-}
-
-fn unix_now() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs_f64())
-        .unwrap_or(0.0)
 }
 
 fn game_log_is_noise(line: &str) -> bool {
