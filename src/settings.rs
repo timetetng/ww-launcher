@@ -129,56 +129,40 @@ impl LauncherView {
         ];
         div()
             .flex()
-            .flex_row()
+            .flex_col()
             .gap(px(16.))
-            .items_start()
             .child(
                 card(t)
-                    .w(px(210.))
-                    .p(px(12.))
+                    .p(px(8.))
                     .flex()
-                    .flex_col()
+                    .flex_row()
+                    .flex_wrap()
                     .gap(px(4.))
                     .children(tabs.into_iter().enumerate().map(
                         |(index, (tab, label, glyph))| {
                             let active = self.settings_tab == tab;
                             div()
                                 .id(("settings-nav", index))
-                                .rounded(px(14.))
-                                .px(px(10.))
-                                .py(px(10.))
+                                .rounded(px(13.))
+                                .px(px(12.))
+                                .py(px(8.))
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(10.))
+                                .gap(px(8.))
                                 .cursor_pointer()
                                 .when(active, |row| row.bg(t.primary_container))
                                 .when(!active, |row| row.hover(move |style| style.bg(t.row_hover)))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                     this.select_settings_tab(tab, cx);
                                 }))
+                                .child(icon(
+                                    glyph,
+                                    15.,
+                                    if active { t.accent } else { t.text_muted },
+                                ))
                                 .child(
                                     div()
-                                        .size(px(30.))
-                                        .rounded(px(10.))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .bg(if active {
-                                            t.secondary_container
-                                        } else {
-                                            t.surface_dim
-                                        })
-                                        .child(icon(
-                                            glyph,
-                                            15.,
-                                            if active { t.accent } else { t.text_muted },
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.))
                                         .text_size(px(12.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(if active {

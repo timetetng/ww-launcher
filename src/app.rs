@@ -428,6 +428,7 @@ pub struct LauncherView {
     pub download_tier: usize,
     pub tier_index: usize,
     pub tier_open: bool,
+    pub nav_menu_open: bool,
     pub page: Page,
     pub previous_page: Option<Page>,
     pub page_anim_seq: u64,
@@ -658,6 +659,7 @@ impl LauncherView {
             download_tier: 1,
             tier_index: 0,
             tier_open: false,
+            nav_menu_open: false,
             page,
             previous_page: None,
             page_anim_seq: 0,
@@ -917,8 +919,8 @@ impl LauncherView {
                     title: item.title.clone(),
                     subtitle: item.tab.clone(),
                     path: item.path.clone(),
-                    palette: palette_from_rgb(item.accent),
-                    palette_ready: true,
+                    palette: fallback_palette(),
+                    palette_ready: false,
                 })
                 .collect();
         }
@@ -1400,6 +1402,7 @@ impl LauncherView {
     pub fn open_modal(&mut self, modal: Modal, cx: &mut Context<Self>) {
         self.modal = modal;
         self.tier_open = false;
+        self.nav_menu_open = false;
         cx.notify();
     }
 
@@ -1413,6 +1416,7 @@ impl LauncherView {
         let animate =
             previous != page && self.settings.tab_animation && !self.settings.reduce_motion;
         self.page = page;
+        self.nav_menu_open = false;
         if animate {
             self.previous_page = Some(previous);
             self.page_anim_seq += 1;

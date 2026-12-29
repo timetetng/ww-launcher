@@ -1,10 +1,41 @@
 use std::path::Path;
 
 use gpui_kit::{Hsla, rgba};
-use image::imageops::FilterType;
-use material_colors::color::Rgb;
-use material_colors::image::extract_color;
-use material_colors::theme::ThemeBuilder;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThemeColors {
+    pub ink: [u8; 3],
+    pub ink1: [u8; 3],
+    pub ink2: [u8; 3],
+    pub ink3: [u8; 3],
+    pub accent: [u8; 3],
+    pub accent_bright: [u8; 3],
+    pub accent_ink: [u8; 3],
+    pub mist: [u8; 3],
+    pub mist2: [u8; 3],
+    pub mist3: [u8; 3],
+    pub gold: [u8; 3],
+    pub coral: [u8; 3],
+}
+
+impl ThemeColors {
+    fn default_dark() -> Self {
+        Self {
+            ink: [0x06, 0x13, 0x1f],
+            ink1: [0x08, 0x17, 0x24],
+            ink2: [0x0b, 0x1e, 0x2e],
+            ink3: [0x0e, 0x24, 0x36],
+            accent: [0x91, 0xdd, 0xd6],
+            accent_bright: [0xc1, 0xf3, 0xee],
+            accent_ink: [0x05, 0x22, 0x2a],
+            mist: [0xef, 0xf6, 0xf3],
+            mist2: [0xc3, 0xd5, 0xd9],
+            mist3: [0x9d, 0xb5, 0xbd],
+            gold: [0xe7, 0xcb, 0x97],
+            coral: [0xff, 0xad, 0xa4],
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -43,63 +74,51 @@ pub struct Palette {
     pub soft_bg: Hsla,
 }
 
-fn hex(rgb: Rgb, alpha: u8) -> Hsla {
+fn color(rgb: [u8; 3], alpha: u8) -> Hsla {
     Hsla::from(rgba(
-        ((rgb.red as u32) << 24)
-            | ((rgb.green as u32) << 16)
-            | ((rgb.blue as u32) << 8)
+        ((rgb[0] as u32) << 24)
+            | ((rgb[1] as u32) << 16)
+            | ((rgb[2] as u32) << 8)
             | alpha as u32,
     ))
 }
 
-fn white(alpha: u8) -> Hsla {
-    Hsla::from(rgba(0xFFFFFF00 | alpha as u32))
-}
-
 impl Palette {
-    fn from_source(source: Rgb) -> Self {
-        let theme = ThemeBuilder::with_source(source).build();
-        #[allow(deprecated)]
-        let palettes = &theme.palettes;
-        let p = &palettes.primary;
-        let n = &palettes.neutral;
-        let nv = &palettes.neutral_variant;
-        let t3 = &palettes.tertiary;
-
+    fn from_theme(theme: &ThemeColors) -> Self {
         Self {
-            ink: hex(n.tone(6), 255),
-            panel: hex(n.tone(10), 178),
-            panel_strong: hex(n.tone(8), 220),
-            chip_hover: hex(nv.tone(25), 204),
-            border: hex(nv.tone(80), 56),
-            border_soft: hex(nv.tone(80), 30),
-            accent: hex(p.tone(90), 255),
-            accent_hover: hex(p.tone(95), 255),
-            gold: hex(t3.tone(85), 255),
-            on_accent: hex(p.tone(16), 255),
-            text: hex(n.tone(98), 255),
-            text_secondary: hex(n.tone(84), 255),
-            text_muted: hex(n.tone(72), 255),
-            text_faint: hex(n.tone(62), 255),
-            selected: hex(p.tone(32), 186),
-            selected_border: hex(p.tone(72), 150),
-            row_hover: white(16),
-            nav: hex(n.tone(5), 240),
-            input: hex(n.tone(15), 225),
-            surface_dim: hex(n.tone(8), 205),
-            primary_container: hex(p.tone(28), 235),
-            on_primary_container: hex(p.tone(92), 255),
-            secondary_container: hex(nv.tone(28), 225),
-            wave_track: hex(nv.tone(22), 190),
-            error: Hsla::from(rgba(0xFFB4ABFF)),
-            error_container: Hsla::from(rgba(0x8C1D18E6)),
-            on_error_container: Hsla::from(rgba(0xFFDAD6FF)),
+            ink: color(theme.ink, 255),
+            panel: color(theme.ink1, 235),
+            panel_strong: color(theme.ink2, 209),
+            chip_hover: color(theme.ink2, 245),
+            border: color(theme.accent_bright, 61),
+            border_soft: color(theme.accent_bright, 36),
+            accent: color(theme.accent, 255),
+            accent_hover: color(theme.accent_bright, 255),
+            gold: color(theme.gold, 255),
+            on_accent: color(theme.accent_ink, 255),
+            text: color(theme.mist, 255),
+            text_secondary: color(theme.mist2, 255),
+            text_muted: color(theme.mist3, 255),
+            text_faint: color(theme.mist3, 255),
+            selected: color(theme.accent, 33),
+            selected_border: color(theme.accent, 66),
+            row_hover: color(theme.accent, 23),
+            nav: color(theme.ink1, 224),
+            input: color(theme.ink2, 209),
+            surface_dim: color(theme.ink, 224),
+            primary_container: color(theme.accent, 33),
+            on_primary_container: color(theme.accent_bright, 255),
+            secondary_container: color(theme.ink3, 255),
+            wave_track: color(theme.ink3, 191),
+            error: color(theme.coral, 255),
+            error_container: Hsla::from(rgba(0x7B3631E6)),
+            on_error_container: Hsla::from(rgba(0xFFD0CAFF)),
             success: Hsla::from(rgba(0x9DDFA0FF)),
             scrim: Hsla::from(rgba(0x00000099)),
-            toast: hex(n.tone(16), 245),
-            card_bg: rgba(0x061218E6).into(),
-            glass_bg: rgba(0x061218F2).into(),
-            soft_bg: rgba(0x0A171EE0).into(),
+            toast: color(theme.ink2, 245),
+            card_bg: color(theme.ink1, 235),
+            glass_bg: color(theme.ink1, 224),
+            soft_bg: color(theme.ink2, 184),
         }
     }
 
@@ -107,7 +126,8 @@ impl Palette {
         let factor = opacity_percent.clamp(30, 100) as f32 / 70.0;
         let scale = |color: Hsla| {
             let mut color = color;
-            color.a = (color.a * factor).clamp(0.28, 0.98);
+            let min = if color.a >= 0.28 { 0.28 } else { 0.0 };
+            color.a = (color.a * factor).clamp(min, 0.98);
             color
         };
         self.panel = scale(self.panel);
@@ -127,6 +147,175 @@ impl Palette {
     }
 }
 
+fn clamp_f32(value: f32, min: f32, max: f32) -> f32 {
+    value.max(min).min(max)
+}
+
+fn hsl_to_rgb(hue: f32, saturation: f32, lightness: f32) -> [u8; 3] {
+    let hue = ((hue % 360.0) + 360.0) % 360.0;
+    let saturation = clamp_f32(saturation, 0.0, 1.0);
+    let lightness = clamp_f32(lightness, 0.0, 1.0);
+    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    let hp = hue / 60.0;
+    let x = chroma * (1.0 - ((hp % 2.0) - 1.0).abs());
+    let (r, g, b) = match hp as u32 {
+        0 => (chroma, x, 0.0),
+        1 => (x, chroma, 0.0),
+        2 => (0.0, chroma, x),
+        3 => (0.0, x, chroma),
+        4 => (x, 0.0, chroma),
+        _ => (chroma, 0.0, x),
+    };
+    let m = lightness - chroma / 2.0;
+    [
+        ((r + m).clamp(0.0, 1.0) * 255.0).round() as u8,
+        ((g + m).clamp(0.0, 1.0) * 255.0).round() as u8,
+        ((b + m).clamp(0.0, 1.0) * 255.0).round() as u8,
+    ]
+}
+
+fn rgb_to_hsl(rgb: [u8; 3]) -> (f32, f32, f32) {
+    let r = rgb[0] as f32 / 255.0;
+    let g = rgb[1] as f32 / 255.0;
+    let b = rgb[2] as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let lightness = (max + min) / 2.0;
+    let delta = max - min;
+    if delta < 1e-6 {
+        return (0.0, 0.0, lightness);
+    }
+    let saturation = delta / (1.0 - (2.0 * lightness - 1.0).abs()).max(1e-6);
+    let hue = if (max - r).abs() < 1e-6 {
+        let mut h = ((g - b) / delta) % 6.0;
+        if h < 0.0 {
+            h += 6.0;
+        }
+        h * 60.0
+    } else if (max - g).abs() < 1e-6 {
+        ((b - r) / delta + 2.0) * 60.0
+    } else {
+        ((r - g) / delta + 4.0) * 60.0
+    };
+    (hue, clamp_f32(saturation, 0.0, 1.0), lightness)
+}
+
+fn relative_luminance(rgb: [u8; 3]) -> f32 {
+    fn linear(channel: u8) -> f32 {
+        let value = channel as f32 / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
+}
+
+fn tone_at_luminance(hue: f32, saturation: f32, target: f32) -> [u8; 3] {
+    let mut best = hsl_to_rgb(hue, saturation, 0.5);
+    let mut best_delta = (relative_luminance(best) - target).abs();
+    for step in 1..=49 {
+        let candidate = hsl_to_rgb(hue, saturation, step as f32 * 0.02);
+        let delta = (relative_luminance(candidate) - target).abs();
+        if delta < best_delta {
+            best_delta = delta;
+            best = candidate;
+        }
+    }
+    best
+}
+
+fn extract_theme_from_image(
+    image_pixels: &image::RgbImage,
+) -> Result<ThemeColors, &'static str> {
+    let mut total = 0u64;
+    let mut sums = [0u64; 3];
+    let mut bins = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 18];
+    for pixel in image_pixels.pixels() {
+        let rgb = [pixel.0[0], pixel.0[1], pixel.0[2]];
+        total += 1;
+        for (index, value) in sums.iter_mut().enumerate() {
+            *value += rgb[index] as u64;
+        }
+        let (hue, saturation, lightness) = rgb_to_hsl(rgb);
+        if saturation >= 0.16 && (0.08..=0.95).contains(&lightness) {
+            let weight = saturation * (0.4 + lightness.min(0.8));
+            let slot = ((hue / 360.0) * 18.0).floor() as usize % 18;
+            let bin = &mut bins[slot];
+            bin.0 += weight;
+            bin.1 += rgb[0] as f32 * weight;
+            bin.2 += rgb[1] as f32 * weight;
+            bin.3 += rgb[2] as f32 * weight;
+        }
+    }
+    if total == 0 {
+        return Err("图片里没有可用的像素");
+    }
+    let average = [
+        (sums[0] / total) as u8,
+        (sums[1] / total) as u8,
+        (sums[2] / total) as u8,
+    ];
+    let (avg_hue, avg_sat, _) = rgb_to_hsl(average);
+    let mut best = bins[0];
+    for bin in bins.iter().skip(1) {
+        if bin.0 > best.0 {
+            best = *bin;
+        }
+    }
+    let (accent_hue, accent_sat) = if best.0 > 0.0 {
+        let raw = [
+            (best.1 / best.0).round().clamp(0.0, 255.0) as u8,
+            (best.2 / best.0).round().clamp(0.0, 255.0) as u8,
+            (best.3 / best.0).round().clamp(0.0, 255.0) as u8,
+        ];
+        let (hue, saturation, _) = rgb_to_hsl(raw);
+        (hue, clamp_f32(saturation.max(0.45), 0.45, 0.82))
+    } else {
+        let hue = if avg_sat > 0.05 { avg_hue } else { 195.0 };
+        (hue, 0.42)
+    };
+
+    let accent = tone_at_luminance(accent_hue, accent_sat, 0.56);
+    let accent_bright = tone_at_luminance(accent_hue, accent_sat * 0.9, 0.72);
+    let accent_ink = tone_at_luminance(accent_hue, (accent_sat * 0.75).min(0.6), 0.012);
+
+    let base_hue = if avg_sat > 0.04 { avg_hue } else { accent_hue };
+    let base_sat = clamp_f32(avg_sat * 0.9, 0.18, 0.52);
+    let ink = hsl_to_rgb(base_hue, base_sat, 0.045);
+    let ink1 = hsl_to_rgb(base_hue, base_sat, 0.062);
+    let ink2 = hsl_to_rgb(base_hue, base_sat, 0.085);
+    let ink3 = hsl_to_rgb(base_hue, base_sat * 0.9, 0.12);
+
+    let mist = hsl_to_rgb(accent_hue, 0.32, 0.96);
+    let mist2 = hsl_to_rgb(accent_hue, 0.28, 0.86);
+    let mist3 = hsl_to_rgb(accent_hue, 0.24, 0.72);
+    let gold = hsl_to_rgb(42.0, 0.55, 0.74);
+    let coral = hsl_to_rgb(6.0, 0.90, 0.82);
+
+    Ok(ThemeColors {
+        ink,
+        ink1,
+        ink2,
+        ink3,
+        accent,
+        accent_bright,
+        accent_ink,
+        mist,
+        mist2,
+        mist3,
+        gold,
+        coral,
+    })
+}
+
+pub fn extract_theme(path: &Path) -> Result<ThemeColors, String> {
+    let image = image::open(path).map_err(|error| format!("无法读取图片：{error}"))?;
+    let thumb = image.thumbnail(128, 128).to_rgb8();
+    extract_theme_from_image(&thumb).map_err(ToString::to_string)
+}
+
 pub fn parse_hex_color(text: &str) -> Option<[u8; 3]> {
     let raw = text.trim().trim_start_matches('#');
     let expanded = if raw.len() == 3 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -144,37 +333,164 @@ pub fn parse_hex_color(text: &str) -> Option<[u8; 3]> {
 }
 
 pub fn palette_from_rgb(rgb: [u8; 3]) -> Palette {
-    Palette::from_source(Rgb::new(rgb[0], rgb[1], rgb[2]))
+    let (hue, saturation, _) = rgb_to_hsl(rgb);
+    let accent_hue = if saturation > 0.04 { hue } else { 195.0 };
+    let accent_sat = clamp_f32(saturation.max(0.45), 0.45, 0.82);
+    let base_sat = clamp_f32(saturation * 0.9, 0.18, 0.52);
+    let theme = ThemeColors {
+        ink: hsl_to_rgb(accent_hue, base_sat, 0.045),
+        ink1: hsl_to_rgb(accent_hue, base_sat, 0.062),
+        ink2: hsl_to_rgb(accent_hue, base_sat, 0.085),
+        ink3: hsl_to_rgb(accent_hue, base_sat * 0.9, 0.12),
+        accent: rgb,
+        accent_bright: tone_at_luminance(accent_hue, accent_sat * 0.9, 0.72),
+        accent_ink: tone_at_luminance(accent_hue, (accent_sat * 0.75).min(0.6), 0.012),
+        mist: hsl_to_rgb(accent_hue, 0.32, 0.96),
+        mist2: hsl_to_rgb(accent_hue, 0.28, 0.86),
+        mist3: hsl_to_rgb(accent_hue, 0.24, 0.72),
+        gold: hsl_to_rgb(42.0, 0.55, 0.74),
+        coral: hsl_to_rgb(6.0, 0.90, 0.82),
+    };
+    Palette::from_theme(&theme)
 }
 
 pub fn fallback_palette() -> Palette {
-    palette_from_rgb([0x7f, 0xe0, 0xe6])
+    Palette::from_theme(&ThemeColors::default_dark())
+}
+
+pub fn palette_from_theme(theme: &ThemeColors) -> Palette {
+    Palette::from_theme(theme)
 }
 
 pub fn extract_palette(path: &Path) -> Palette {
     let fallback = fallback_palette();
-    let image = match image::open(path) {
-        Ok(image) => image,
+    match extract_theme(path) {
+        Ok(theme) => palette_from_theme(&theme),
         Err(error) => {
             eprintln!(
                 "ww-launcher: 无法读取壁纸 {}（{error}），使用回退配色",
                 path.display()
             );
-            return fallback;
+            fallback
         }
-    };
-    let pixels: Vec<Rgb> = image
-        .resize(96, 96, FilterType::Triangle)
-        .to_rgb8()
-        .pixels()
-        .map(|pixel| Rgb::new(pixel[0], pixel[1], pixel[2]))
-        .collect();
-    if pixels.is_empty() {
-        eprintln!(
-            "ww-launcher: 壁纸 {} 没有可用像素，使用回退配色",
-            path.display()
-        );
-        return fallback;
     }
-    Palette::from_source(extract_color(&pixels))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn asset(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join("wallpapers")
+            .join(name)
+    }
+
+    #[test]
+    fn hsv_round_trip_stays_close() {
+        let original = [0x91, 0xdd, 0xd6];
+        let (hue, saturation, lightness) = rgb_to_hsl(original);
+        let round_trip = hsl_to_rgb(hue, saturation, lightness);
+        for (left, right) in original.iter().zip(round_trip.iter()) {
+            assert!((*left as i16 - *right as i16).abs() <= 1);
+        }
+    }
+
+    fn expected(theme: ThemeColors) -> ThemeColors {
+        theme
+    }
+
+    #[test]
+    fn builtin_wallpapers_match_tauri_reference() {
+        let night = extract_theme(&asset("night.png")).expect("night theme");
+        assert_eq!(
+            night,
+            expected(ThemeColors {
+                ink: [0x07, 0x0d, 0x10],
+                ink1: [0x09, 0x12, 0x17],
+                ink2: [0x0c, 0x18, 0x1f],
+                ink3: [0x13, 0x22, 0x2a],
+                accent: [0x98, 0xcd, 0xeb],
+                accent_bright: [0xc5, 0xe1, 0xf1],
+                accent_ink: [0x0d, 0x1d, 0x26],
+                mist: [0xf2, 0xf6, 0xf8],
+                mist2: [0xd1, 0xde, 0xe5],
+                mist3: [0xa6, 0xbc, 0xc9],
+                gold: [0xe1, 0xcb, 0x98],
+                coral: [0xfa, 0xb0, 0xa8],
+            })
+        );
+        let jade = extract_theme(&asset("jade.png")).expect("jade theme");
+        assert_eq!(
+            jade,
+            expected(ThemeColors {
+                ink: [0x07, 0x10, 0x0e],
+                ink1: [0x09, 0x16, 0x13],
+                ink2: [0x0d, 0x1e, 0x1a],
+                ink3: [0x14, 0x2a, 0x24],
+                accent: [0x65, 0xd8, 0xc1],
+                accent_bright: [0xb1, 0xe7, 0xdc],
+                accent_ink: [0x0b, 0x1d, 0x1a],
+                mist: [0xf2, 0xf8, 0xf7],
+                mist2: [0xd1, 0xe5, 0xe1],
+                mist3: [0xa6, 0xc9, 0xc2],
+                gold: [0xe1, 0xcb, 0x98],
+                coral: [0xfa, 0xb0, 0xa8],
+            })
+        );
+        let amber = extract_theme(&asset("amber.png")).expect("amber theme");
+        assert_eq!(
+            amber,
+            expected(ThemeColors {
+                ink: [0x11, 0x0b, 0x06],
+                ink1: [0x17, 0x0f, 0x09],
+                ink2: [0x1f, 0x14, 0x0c],
+                ink3: [0x2b, 0x1d, 0x12],
+                accent: [0xdd, 0xc0, 0xa6],
+                accent_bright: [0xea, 0xdb, 0xcd],
+                accent_ink: [0x22, 0x19, 0x11],
+                mist: [0xf8, 0xf5, 0xf2],
+                mist2: [0xe5, 0xdb, 0xd1],
+                mist3: [0xc9, 0xb7, 0xa6],
+                gold: [0xe1, 0xcb, 0x98],
+                coral: [0xfa, 0xb0, 0xa8],
+            })
+        );
+    }
+
+    #[test]
+    fn extract_palette_uses_theme_tokens() {
+        let theme = extract_theme(&asset("night.png")).expect("night theme");
+        let palette = palette_from_theme(&theme);
+        assert_eq!(palette.accent, color(theme.accent, 255));
+        assert_eq!(palette.accent_hover, color(theme.accent_bright, 255));
+        assert_eq!(palette.on_accent, color(theme.accent_ink, 255));
+        assert_eq!(palette.text, color(theme.mist, 255));
+        assert_eq!(palette.text_secondary, color(theme.mist2, 255));
+        assert_eq!(palette.text_muted, color(theme.mist3, 255));
+        assert_eq!(palette.gold, color(theme.gold, 255));
+        assert_eq!(palette.error, color(theme.coral, 255));
+    }
+
+    #[test]
+    fn grayscale_custom_color_uses_neutral_blue_hue() {
+        let palette = palette_from_rgb([0x80, 0x80, 0x80]);
+        assert_eq!(palette.accent, color([0x80, 0x80, 0x80], 255));
+        assert_eq!(palette.text, color(hsl_to_rgb(195.0, 0.32, 0.96), 255));
+        assert_eq!(palette.ink, color(hsl_to_rgb(195.0, 0.18, 0.045), 255));
+    }
+
+    #[test]
+    fn glass_opacity_scales_low_alpha_tokens() {
+        let base = palette_from_theme(&ThemeColors::default_dark());
+        let dim = base.with_glass(30);
+        let normal = base.with_glass(70);
+        let bright = base.with_glass(100);
+        assert!((normal.selected.a - base.selected.a).abs() < 0.002);
+        assert!((normal.primary_container.a - base.primary_container.a).abs() < 0.002);
+        assert!(bright.selected.a > normal.selected.a);
+        assert!(normal.selected.a > dim.selected.a);
+    }
 }

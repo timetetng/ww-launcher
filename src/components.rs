@@ -22,7 +22,7 @@ pub fn card(t: Palette) -> gpui_kit::Div {
         .rounded(px(24.))
         .bg(t.card_bg)
         .border_1()
-        .border_color(rgba(0xFFFFFF24))
+        .border_color(t.border)
 }
 
 pub fn glass(t: Palette) -> gpui_kit::Div {
@@ -30,7 +30,7 @@ pub fn glass(t: Palette) -> gpui_kit::Div {
         .rounded(px(20.))
         .bg(t.glass_bg)
         .border_1()
-        .border_color(rgba(0xFFFFFF2E))
+        .border_color(t.border_soft)
 }
 
 pub fn soft_card(t: Palette) -> gpui_kit::Div {
@@ -38,7 +38,7 @@ pub fn soft_card(t: Palette) -> gpui_kit::Div {
         .rounded(px(18.))
         .bg(t.soft_bg)
         .border_1()
-        .border_color(rgba(0xFFFFFF1F))
+        .border_color(t.border_soft)
 }
 
 pub fn icon_button(
