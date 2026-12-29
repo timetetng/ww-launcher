@@ -6,6 +6,7 @@ use crate::components::{
     ButtonKind, glass, hline, icon_text_button, progress_bar, small_button, tag,
 };
 use crate::icons::{AppIcon, icon};
+use crate::model::format_bytes;
 use crate::theme::Palette;
 
 impl LauncherView {
@@ -92,6 +93,14 @@ impl LauncherView {
                     "—".into()
                 }
             });
+        let disk = status
+            .and_then(|status| status.disk_free_bytes)
+            .map(format_bytes)
+            .unwrap_or_else(|| "—".into());
+        let cache = status
+            .and_then(|status| status.cache_bytes)
+            .map(format_bytes)
+            .unwrap_or_else(|| "—".into());
         let tool_update = status.is_some_and(|status| status.update_available)
             || self
                 .update_check
@@ -120,10 +129,10 @@ impl LauncherView {
         glass(t)
             .w_full()
             .px(px(18.))
-            .py(px(15.))
+            .py(px(16.))
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(9.))
             .child(
                 div()
                     .flex()
@@ -242,6 +251,43 @@ impl LauncherView {
                     .line_height(px(18.))
                     .text_color(t.text_muted)
                     .child(note),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.))
+                            .child(icon(AppIcon::HardDrive, 12., t.success))
+                            .child(
+                                div()
+                                    .font_family(crate::app::data_font())
+                                    .text_size(px(10.5))
+                                    .text_color(t.text_secondary)
+                                    .child(disk),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.))
+                            .child(icon(AppIcon::Package, 12., t.gold))
+                            .child(
+                                div()
+                                    .font_family(crate::app::data_font())
+                                    .text_size(px(10.5))
+                                    .text_color(t.text_secondary)
+                                    .child(cache),
+                            ),
+                    ),
             )
     }
 
