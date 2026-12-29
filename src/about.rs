@@ -15,8 +15,7 @@ use crate::theme::Palette;
 pub const REPO_URL: &str = "https://github.com/timetetng/ww-launcher";
 pub const RELEASES_URL: &str = "https://github.com/timetetng/ww-launcher/releases/latest";
 pub const PROFILE_URL: &str = "https://github.com/timetetng";
-const LATEST_RELEASE_API: &str =
-    "https://api.github.com/repos/timetetng/ww-launcher/releases/latest";
+const LATEST_RELEASE_URL: &str = "https://github.com/timetetng/ww-launcher/releases/latest";
 
 const REPO_LABEL: &str = "timetetng/ww-launcher";
 const AUTHOR: &str = "Xingjian · timetetng";
@@ -88,6 +87,12 @@ pub fn is_newer_version(latest: &str, current: &str) -> bool {
     false
 }
 
+fn parse_release_tag(path: &str) -> Option<String> {
+    let rest = path.split_once("/releases/tag/")?.1;
+    let tag = rest.split('/').next().unwrap_or(rest);
+    (!tag.is_empty()).then(|| tag.to_string())
+}
+
 fn fetch_latest_release_tag() -> Result<String, String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(12))
@@ -95,8 +100,7 @@ fn fetch_latest_release_tag() -> Result<String, String> {
         .build()
         .map_err(|error| format!("初始化网络客户端失败：{error}"))?;
     let response = client
-        .get(LATEST_RELEASE_API)
-        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .get(LATEST_RELEASE_URL)
         .send()
         .map_err(|error| format!("请求 GitHub 失败：{error}"))?;
     let status = response.status();
@@ -106,14 +110,8 @@ fn fetch_latest_release_tag() -> Result<String, String> {
     if !status.is_success() {
         return Err(format!("GitHub 返回 {status}"));
     }
-    let value: serde_json::Value = response
-        .json()
-        .map_err(|error| format!("解析 GitHub 响应失败：{error}"))?;
-    value
-        .get("tag_name")
-        .and_then(|tag| tag.as_str())
-        .map(|tag| tag.to_string())
-        .ok_or_else(|| "GitHub 响应缺少 tag_name".to_string())
+    parse_release_tag(response.url().path())
+        .ok_or_else(|| "GitHub 最新 Release 地址里没有版本 tag".to_string())
 }
 
 impl LauncherView {
@@ -360,7 +358,20 @@ impl LauncherView {
 
 #[cfg(test)]
 mod tests {
-    use super::is_newer_version;
+    use super::{is_newer_version, parse_release_tag};
+
+    #[test]
+    fn parses_release_tag_from_redirect_path() {
+        assert_eq!(
+            parse_release_tag("/timetetng/ww-launcher/releases/tag/v0.2.1").as_deref(),
+            Some("v0.2.1")
+        );
+        assert_eq!(
+            parse_release_tag("/timetetng/ww-launcher/releases/tag/v0.2.1/").as_deref(),
+            Some("v0.2.1")
+        );
+        assert!(parse_release_tag("/timetetng/ww-launcher/releases").is_none());
+    }
 
     #[test]
     fn compares_versions() {
