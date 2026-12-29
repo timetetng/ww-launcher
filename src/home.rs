@@ -87,10 +87,10 @@ impl LauncherView {
             .as_ref()
             .and_then(|check| check.game_latest_version.clone())
             .unwrap_or_else(|| {
-                if self.update_check_busy {
+                if self.update_check_busy && self.update_check.is_none() {
                     "检查中…".into()
                 } else {
-                    "—".into()
+                    version.clone()
                 }
             });
         let disk = status
