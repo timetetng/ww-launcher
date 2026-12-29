@@ -9,6 +9,7 @@ mod install;
 mod modal;
 mod model;
 mod motion;
+mod onboarding;
 mod ops;
 mod render;
 mod runtime;

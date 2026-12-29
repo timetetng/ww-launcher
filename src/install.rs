@@ -1,13 +1,10 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    ClickEvent, FontWeight, div, px,
-};
+use gpui_kit::{ClickEvent, FontWeight, div, px};
 
-use crate::app::{
-    LauncherView, TIER_LABELS,
-};
+use crate::app::{LauncherView, TIER_LABELS};
 use crate::components::{
-    ButtonKind, card, icon_text_button, progress_bar, section_title, segmented_option, small_button, soft_card, tag,
+    ButtonKind, card, icon_text_button, progress_bar, section_title, segmented_option,
+    small_button, soft_card, tag,
 };
 use crate::icons::{AppIcon, icon};
 use crate::theme::Palette;

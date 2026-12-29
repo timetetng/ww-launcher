@@ -1,14 +1,10 @@
 use gpui_kit::component::input::Input;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnimationExt, ClickEvent, ClipboardItem, ElementId, FontWeight, Window, div, px,
-};
+use gpui_kit::{AnimationExt, ClickEvent, ClipboardItem, ElementId, FontWeight, Window, div, px};
 use ww_launcher::backend::BackendConfig;
 
-use crate::app::{
-    ConfirmAction, LauncherView, Modal, ProgressView, ToastKind,
-};
+use crate::app::{ConfirmAction, LauncherView, Modal, ProgressView, ToastKind};
 use crate::components::{
     ButtonKind, card, hline, icon_button, progress_bar, segmented_option, small_button,
 };
@@ -60,6 +56,7 @@ impl LauncherView {
     ) -> impl IntoElement {
         let content: gpui_kit::AnyElement = match &self.modal {
             Modal::None => div().into_any_element(),
+            Modal::Onboarding => self.render_onboarding(t, window, cx),
             Modal::Confirm(dialog) => {
                 let dialog = dialog.clone();
                 let action = dialog.action.clone();
@@ -123,11 +120,15 @@ impl LauncherView {
                         dialog.child(
                             div()
                                 .id("confirm-remember")
+                                .rounded(px(8.))
+                                .px(px(6.))
+                                .py(px(4.))
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .gap(px(8.))
                                 .cursor_pointer()
+                                .hover(move |style| style.bg(t.row_hover))
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                     this.confirm_remember = !this.confirm_remember;
                                     cx.notify();
@@ -849,6 +850,8 @@ impl LauncherView {
                     "正在读取…".to_string()
                 };
                 let program = BackendConfig::default().program;
+                let managed_backend =
+                    ww_launcher::managed::is_managed(std::path::Path::new(&program));
                 let game_dir = self
                     .status
                     .as_ref()
@@ -980,28 +983,28 @@ impl LauncherView {
                                             this.check_updates_manual(cx);
                                         }),
                                     ))
-                                    .when(
-                                        installed
-                                            && update_available
+                                    .when(installed && (update_available || managed_backend), |row| {
+                                        let label = if busy {
+                                            "正在更新…".to_string()
+                                        } else if update_available
                                             && latest != "未知"
-                                            && latest != "检查中…",
-                                        |row| {
-                                            row.child(small_button(
-                                                "backend-update",
-                                                if busy {
-                                                    "正在更新…".to_string()
-                                                } else {
-                                                    format!("更新到 {latest}")
-                                                },
-                                                ButtonKind::Filled,
-                                                t,
-                                                busy || checking,
-                                                cx.listener(|this, _: &ClickEvent, _, cx| {
-                                                    this.start_tool_update(cx);
-                                                }),
-                                            ))
-                                        },
-                                    )
+                                            && latest != "检查中…"
+                                        {
+                                            format!("更新到 {latest}")
+                                        } else {
+                                            "更新 ww-manager".to_string()
+                                        };
+                                        row.child(small_button(
+                                            "backend-update",
+                                            label,
+                                            ButtonKind::Filled,
+                                            t,
+                                            busy || checking,
+                                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                                this.start_tool_update(cx);
+                                            }),
+                                        ))
+                                    })
                                     .child(small_button(
                                         "backend-close",
                                         "关闭",
@@ -1013,6 +1016,78 @@ impl LauncherView {
                                         }),
                                     )),
                             ),
+                    )
+                    .into_any_element()
+            }
+            Modal::EditUpdateMirror(field) => {
+                let field = *field;
+                let (title, description) = match field {
+                    crate::app::UpdateMirrorField::Github => (
+                        "自定义 GitHub 代理前缀",
+                        "用于下载 uv 发布包和 Python 解释器，例如 https://ghfast.top/。留空时使用内置镜像；仅自动或镜像渠道生效。",
+                    ),
+                    crate::app::UpdateMirrorField::Pypi => (
+                        "自定义 PyPI 索引",
+                        "用于安装和更新 ww-manager 及其 Python 依赖，例如 https://mirrors.aliyun.com/pypi/simple/。留空时使用内置镜像；仅自动或镜像渠道生效。",
+                    ),
+                };
+                card(t)
+                    .w(px(500.))
+                    .bg(t.panel_strong)
+                    .p(px(24.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .text_size(px(19.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(t.text)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(20.))
+                            .text_color(t.text_muted)
+                            .child(description),
+                    )
+                    .child(
+                        div()
+                            .rounded(px(12.))
+                            .bg(t.input)
+                            .border_1()
+                            .border_color(t.border)
+                            .px(px(10.))
+                            .py(px(6.))
+                            .child(Input::new(&self.text_input).id("update-mirror-input").w_full()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .justify_end()
+                            .gap(px(8.))
+                            .child(small_button(
+                                "update-mirror-cancel",
+                                "取消",
+                                ButtonKind::Outline,
+                                t,
+                                false,
+                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.close_modal(cx);
+                                }),
+                            ))
+                            .child(small_button(
+                                "update-mirror-save",
+                                "保存",
+                                ButtonKind::Filled,
+                                t,
+                                false,
+                                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.save_update_mirror(field, cx);
+                                }),
+                            )),
                     )
                     .into_any_element()
             }
@@ -1279,6 +1354,8 @@ impl LauncherView {
             Modal::Backend => 8,
             Modal::FontPicker(_) => 9,
             Modal::EditThemeColor => 10,
+            Modal::Onboarding => 11,
+            Modal::EditUpdateMirror(_) => 12,
         };
         let _ = window;
         div()
@@ -1310,9 +1387,12 @@ impl LauncherView {
                     this.modal = Modal::None;
                     cx.notify();
                 }
-                Modal::FontPicker(_) | Modal::EditThemeColor => {
+                Modal::FontPicker(_) | Modal::EditThemeColor | Modal::EditUpdateMirror(_) => {
                     this.modal = Modal::None;
                     cx.notify();
+                }
+                Modal::Onboarding if !this.onboarding_locked() => {
+                    this.dismiss_onboarding(cx);
                 }
                 _ => {}
             }))

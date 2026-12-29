@@ -29,10 +29,10 @@ impl LauncherView {
                     .when_some(home_progress, |column, progress| {
                         column.child(self.render_home_progress(t, &progress, cx))
                     })
+                    .child(self.render_home_status(t, cx))
                     .when(show_logs, |column| {
-                        column.child(self.render_home_activity(t))
-                    })
-                    .child(self.render_home_status(t, cx)),
+                        column.child(self.render_home_activity(t, cx))
+                    }),
             )
             .child(
                 div()
@@ -74,10 +74,6 @@ impl LauncherView {
             .copied()
             .unwrap_or(("SD", "流畅"));
         let active = self.setup.as_ref().is_some_and(|setup| setup.game_exists);
-        let path = self
-            .effective_path()
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|| "尚未设置游戏目录".into());
         let current_server = status
             .and_then(|status| status.server.as_deref())
             .and_then(|key| self.servers.iter().find(|server| server.key == key))
@@ -91,10 +87,10 @@ impl LauncherView {
             .as_ref()
             .and_then(|check| check.game_latest_version.clone())
             .unwrap_or_else(|| {
-                if self.update_check_busy {
+                if self.update_check_busy && self.update_check.is_none() {
                     "检查中…".into()
                 } else {
-                    "—".into()
+                    version.clone()
                 }
             });
         let disk = status
@@ -129,18 +125,14 @@ impl LauncherView {
         } else {
             "正在读取 ww-manager 状态…".to_string()
         };
-        let note_color = if status.is_none() || !active {
-            t.text_muted
-        } else {
-            t.text_secondary
-        };
 
         glass(t)
             .w_full()
-            .p(px(18.))
+            .px(px(18.))
+            .py(px(16.))
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(px(9.))
             .child(
                 div()
                     .flex()
@@ -185,27 +177,30 @@ impl LauncherView {
                     .child(
                         div()
                             .font_family(crate::app::data_font())
-                            .text_size(px(38.))
-                            .line_height(px(40.))
-                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(36.))
+                            .line_height(px(38.))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.text)
                             .child(version),
                     )
                     .child(
                         div()
                             .id("home-tier-menu")
-                            .h(px(28.))
-                            .px(px(11.))
-                            .rounded_full()
-                            .bg(t.accent.opacity(0.16))
+                            .h(px(26.))
+                            .px(px(9.))
+                            .rounded(px(8.))
                             .border_1()
-                            .border_color(t.accent.opacity(0.42))
+                            .border_color(t.accent.opacity(0.28))
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(px(5.))
                             .cursor_pointer()
-                            .hover(move |style| style.bg(t.chip_hover))
+                            .hover(move |style| {
+                                style
+                                    .bg(t.chip_hover)
+                                    .border_color(t.accent.opacity(0.7))
+                            })
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.tier_open = !this.tier_open;
                                 if this.tier_open && this.effective_path().is_some() {
@@ -217,10 +212,11 @@ impl LauncherView {
                                 div()
                                     .font_family(crate::app::data_font())
                                     .text_size(px(11.5))
-                                    .text_color(t.accent)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.accent_hover)
                                     .child(format!("{tier_key} · {tier_name}")),
                             )
-                            .child(icon(AppIcon::ChevronDown, 12., t.accent)),
+                            .child(icon(AppIcon::ChevronDown, 12., t.accent_hover)),
                     )
                     .when(!active, |row| row.child(tag(t, "未安装", t.gold))),
             )
@@ -228,9 +224,17 @@ impl LauncherView {
                 div()
                     .flex()
                     .flex_row()
-                    .gap(px(18.))
-                    .child(self.home_fact(t, "当前", current_server.to_string(), t.text_secondary))
-                    .child(self.home_fact(
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(self.home_fact_inline(
+                        t,
+                        "当前",
+                        current_server.to_string(),
+                        t.text_secondary,
+                    ))
+                    .child(div().size(px(3.)).rounded_full().bg(t.text_muted.opacity(0.65)))
+                    .child(self.home_fact_inline(
                         t,
                         "工具",
                         tool.to_string(),
@@ -240,69 +244,37 @@ impl LauncherView {
                             t.text_secondary
                         },
                     ))
-                    .child(self.home_fact(t, "最新", latest, t.text_secondary)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(7.))
-                    .child(icon(AppIcon::Folder, 12., t.text_muted))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .font_family(crate::app::data_font())
-                            .text_size(px(10.5))
-                            .text_color(t.text_muted)
-                            .text_ellipsis()
-                            .child(path),
-                    ),
+                    .child(div().size(px(3.)).rounded_full().bg(t.text_muted.opacity(0.65)))
+                    .child(self.home_fact_inline(t, "最新", latest, t.text_secondary)),
             )
             .child(hline(t))
-            .child(div().text_size(px(11.5)).text_color(note_color).child(note))
+            .child(
+                div()
+                    .pt(px(4.))
+                    .text_size(px(11.5))
+                    .line_height(px(18.))
+                    .text_color(t.text_muted)
+                    .child(note),
+            )
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .justify_between()
+                    .gap(px(12.))
                     .child(
                         div()
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(12.))
+                            .gap(px(5.))
+                            .child(icon(AppIcon::HardDrive, 12., t.success))
                             .child(
                                 div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(5.))
-                                    .child(icon(AppIcon::HardDrive, 12., t.success))
-                                    .child(
-                                        div()
-                                            .font_family(crate::app::data_font())
-                                            .text_size(px(10.5))
-                                            .text_color(t.text_secondary)
-                                            .child(disk),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(5.))
-                                    .child(icon(AppIcon::Package, 12., t.gold))
-                                    .child(
-                                        div()
-                                            .font_family(crate::app::data_font())
-                                            .text_size(px(10.5))
-                                            .text_color(t.text_secondary)
-                                            .child(cache),
-                                    ),
+                                    .font_family(crate::app::data_font())
+                                    .text_size(px(10.5))
+                                    .text_color(t.text_secondary)
+                                    .child(disk),
                             ),
                     )
                     .child(
@@ -310,34 +282,20 @@ impl LauncherView {
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(2.))
-                            .child(small_button(
-                                "home-log-lookup",
-                                "抽卡记录",
-                                ButtonKind::Text,
-                                t,
-                                self.log_busy,
-                                cx.listener(|this, _: &ClickEvent, _, cx| this.request_log(cx)),
-                            ))
-                            .child(small_button(
-                                "home-check-updates",
-                                if self.update_check_busy {
-                                    "检查中…"
-                                } else {
-                                    "检查更新"
-                                },
-                                ButtonKind::Text,
-                                t,
-                                self.update_check_busy,
-                                cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.check_updates_manual(cx);
-                                }),
-                            )),
+                            .gap(px(5.))
+                            .child(icon(AppIcon::Package, 12., t.gold))
+                            .child(
+                                div()
+                                    .font_family(crate::app::data_font())
+                                    .text_size(px(10.5))
+                                    .text_color(t.text_secondary)
+                                    .child(cache),
+                            ),
                     ),
             )
     }
 
-    fn home_fact(
+    fn home_fact_inline(
         &self,
         t: Palette,
         label: &'static str,
@@ -346,18 +304,19 @@ impl LauncherView {
     ) -> impl IntoElement {
         div()
             .flex()
-            .flex_col()
-            .gap(px(2.))
+            .flex_row()
+            .items_center()
+            .gap(px(4.))
             .child(
                 div()
-                    .text_size(px(10.5))
-                    .text_color(t.text_faint)
+                    .text_size(px(11.5))
+                    .text_color(t.text_muted)
                     .child(label),
             )
             .child(
                 div()
                     .font_family(crate::app::data_font())
-                    .text_size(px(11.5))
+                    .text_size(px(11.))
                     .text_color(color)
                     .child(value),
             )
@@ -411,17 +370,38 @@ impl LauncherView {
                         ))
                     }),
             )
-            .child(progress_bar(t, Some(progress), phase, style, animate, true, false))
+            .child(progress_bar(
+                t,
+                Some(progress),
+                phase,
+                style,
+                animate,
+                true,
+                false,
+            ))
     }
 
-    fn render_home_activity(&self, t: Palette) -> impl IntoElement {
+    fn render_home_activity(&self, t: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let recent_logs: Vec<_> = self.logs.iter().rev().take(4).collect();
+        let status_label = if self.activity_error {
+            "出错"
+        } else if self.activity_engaged() {
+            "进行中"
+        } else {
+            "已完成"
+        };
+        let status_color = if self.activity_error {
+            t.error
+        } else {
+            t.accent
+        };
         glass(t)
             .w_full()
-            .p(px(14.))
+            .px(px(18.))
+            .py(px(14.))
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(8.))
             .child(
                 div()
                     .flex()
@@ -434,19 +414,46 @@ impl LauncherView {
                             .flex_row()
                             .items_center()
                             .gap(px(7.))
-                            .child(icon(AppIcon::Terminal, 13., t.text_muted))
+                            .child(icon(AppIcon::Terminal, 14., t.text_secondary))
                             .child(
                                 div()
-                                    .text_size(px(11.5))
-                                    .text_color(t.text_muted)
-                                    .child("运行日志"),
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.text_secondary)
+                                    .child("运行记录"),
+                            )
+                            .child(
+                                div()
+                                    .ml(px(2.))
+                                    .px(px(7.))
+                                    .py(px(1.))
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(status_color.opacity(if self.activity_error {
+                                        0.42
+                                    } else {
+                                        0.34
+                                    }))
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(status_color)
+                                    .child(status_label),
                             ),
                     )
                     .child(
                         div()
-                            .text_size(px(10.5))
-                            .text_color(t.text_faint)
-                            .child(format!("最近 {}", recent_logs.len())),
+                            .id("home-activity-clear")
+                            .px(px(7.))
+                            .py(px(3.))
+                            .rounded(px(6.))
+                            .text_size(px(11.5))
+                            .text_color(t.text_muted)
+                            .cursor_pointer()
+                            .hover(|style| style.bg(t.row_hover))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.clear_activity(cx);
+                            }))
+                            .child("清空"),
                     ),
             )
             .child(
@@ -551,7 +558,9 @@ impl LauncherView {
                         .gap(px(5.))
                         .cursor_pointer()
                         .hover(move |style| {
-                            style.bg(if selected { t.selected } else { t.chip_hover })
+                            style
+                                .bg(if selected { t.selected } else { t.chip_hover })
+                                .border_color(t.accent.opacity(0.55))
                         })
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.select_server(index, cx);
@@ -630,7 +639,11 @@ impl LauncherView {
                         .items_center()
                         .gap(px(8.))
                         .cursor_pointer()
-                        .hover(move |style| style.bg(t.chip_hover))
+                        .hover(move |style| {
+                            style
+                                .bg(t.chip_hover)
+                                .border_color(t.accent.opacity(0.6))
+                        })
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.start_game_update(cx);
                         }))
@@ -681,7 +694,11 @@ impl LauncherView {
                     .when(running, |button| {
                         button
                             .cursor_pointer()
-                            .hover(move |style| style.bg(t.error.opacity(0.86)))
+                            .hover(move |style| {
+                                style
+                                    .bg(t.error.opacity(0.86))
+                                    .border_color(t.on_accent.opacity(0.55))
+                            })
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.ask_stop_game(cx);
                             }))
@@ -689,7 +706,20 @@ impl LauncherView {
                     .when(can_launch, |button| {
                         button
                             .cursor_pointer()
-                            .hover(move |style| style.bg(t.accent_hover))
+                            .hover(move |style| {
+                                style
+                                    .bg(t.accent_hover)
+                                    .border_color(t.accent)
+                                    .shadow(vec![
+                                        gpui_kit::BoxShadow::new(
+                                            px(0.),
+                                            px(22.),
+                                            t.accent_hover.opacity(0.68),
+                                        )
+                                        .blur_radius(px(44.))
+                                        .spread_radius(px(-20.)),
+                                    ])
+                            })
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.launch_game(cx);
                             }))

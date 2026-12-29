@@ -1,16 +1,14 @@
 use gpui_kit::component::slider::{Slider, SliderState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, ClickEvent, ElementId, Entity, FontWeight, Hsla,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, div, point, px, rgba,
+    AnimationExt, AnyElement, ClickEvent, ElementId, Entity, FontWeight, Hsla, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, div, point, px, rgba,
 };
 
-use crate::app::{
-    FontTarget, LauncherView, MetaField, Page, SettingsTab,
-};
+use crate::app::{FontTarget, LauncherView, MetaField, Page, SettingsTab};
 use crate::components::{
-    ButtonKind, card, hline, icon_button, icon_text_button, paint_polyline, section_title, segmented_option, small_button, soft_card, tag,
-    toggle_switch,
+    ButtonKind, card, hline, icon_button, icon_text_button, paint_polyline, section_title,
+    segmented_option, small_button, soft_card, tag, toggle_switch,
 };
 use crate::icons::{AppIcon, icon};
 use crate::model::settings_path;
@@ -60,11 +58,7 @@ fn bezier_handle_positions(points: [f32; 4]) -> [(f32, f32); 2] {
     ]
 }
 
-fn slider_control(
-    t: Palette,
-    state: &Entity<SliderState>,
-    value_text: String,
-) -> gpui_kit::Div {
+fn slider_control(t: Palette, state: &Entity<SliderState>, value_text: String) -> gpui_kit::Div {
     div()
         .flex()
         .flex_row()
@@ -129,56 +123,40 @@ impl LauncherView {
         ];
         div()
             .flex()
-            .flex_row()
+            .flex_col()
             .gap(px(16.))
-            .items_start()
             .child(
                 card(t)
-                    .w(px(210.))
-                    .p(px(12.))
+                    .p(px(8.))
                     .flex()
-                    .flex_col()
+                    .flex_row()
+                    .flex_wrap()
                     .gap(px(4.))
                     .children(tabs.into_iter().enumerate().map(
                         |(index, (tab, label, glyph))| {
                             let active = self.settings_tab == tab;
                             div()
                                 .id(("settings-nav", index))
-                                .rounded(px(14.))
-                                .px(px(10.))
-                                .py(px(10.))
+                                .rounded(px(13.))
+                                .px(px(12.))
+                                .py(px(8.))
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(10.))
+                                .gap(px(8.))
                                 .cursor_pointer()
                                 .when(active, |row| row.bg(t.primary_container))
                                 .when(!active, |row| row.hover(move |style| style.bg(t.row_hover)))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                     this.select_settings_tab(tab, cx);
                                 }))
+                                .child(icon(
+                                    glyph,
+                                    15.,
+                                    if active { t.accent } else { t.text_muted },
+                                ))
                                 .child(
                                     div()
-                                        .size(px(30.))
-                                        .rounded(px(10.))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .bg(if active {
-                                            t.secondary_container
-                                        } else {
-                                            t.surface_dim
-                                        })
-                                        .child(icon(
-                                            glyph,
-                                            15.,
-                                            if active { t.accent } else { t.text_muted },
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.))
                                         .text_size(px(12.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(if active {
@@ -194,11 +172,7 @@ impl LauncherView {
             .child(self.render_settings_tab_content(t, cx))
     }
 
-    fn render_settings_tab_content(
-        &self,
-        t: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_settings_tab_content(&self, t: Palette, cx: &mut Context<Self>) -> AnyElement {
         let animate = self.settings.tab_animation && !self.settings.reduce_motion;
         let current = self.render_settings_tab(self.settings_tab, t, cx);
         let seq = self.settings_tab_anim_seq;
@@ -324,12 +298,10 @@ impl LauncherView {
                 for index in 0..=80 {
                     let tt = index as f32 / 80.0;
                     let u = 1.0 - tt;
-                    let x = 3.0 * u * u * tt * points[0]
-                        + 3.0 * u * tt * tt * points[2]
-                        + tt * tt * tt;
-                    let y = 3.0 * u * u * tt * points[1]
-                        + 3.0 * u * tt * tt * points[3]
-                        + tt * tt * tt;
+                    let x =
+                        3.0 * u * u * tt * points[0] + 3.0 * u * tt * tt * points[2] + tt * tt * tt;
+                    let y =
+                        3.0 * u * u * tt * points[1] + 3.0 * u * tt * tt * points[3] + tt * tt * tt;
                     curve.push(map(x, y));
                 }
                 paint_polyline(&curve, 3.0, accent, window);
@@ -395,6 +367,7 @@ impl LauncherView {
                 .border_2()
                 .border_color(t.accent)
                 .cursor_pointer()
+                .hover(move |style| style.bg(t.row_hover).border_color(t.accent_hover))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _: &MouseDownEvent, _, cx| {
@@ -498,9 +471,7 @@ impl LauncherView {
         match tab {
             SettingsTab::Appearance => self.render_appearance_settings(t, cx).into_any_element(),
             SettingsTab::Runtime => self.render_runtime_settings(t, cx).into_any_element(),
-            SettingsTab::Maintenance => {
-                self.render_maintenance_settings(t, cx).into_any_element()
-            }
+            SettingsTab::Maintenance => self.render_maintenance_settings(t, cx).into_any_element(),
             SettingsTab::Config => self.render_ww_config(t, cx).into_any_element(),
             SettingsTab::About => self.render_about_settings(t, cx).into_any_element(),
         }
@@ -702,7 +673,9 @@ impl LauncherView {
                                                     t.border
                                                 })
                                                 .cursor_pointer()
-                                                .hover(move |style| style.opacity(0.86))
+                                                .hover(move |style| {
+                                                    style.border_color(t.accent)
+                                                })
                                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                                     this.apply_theme_color(rgb, cx);
                                                 }))
@@ -1368,65 +1341,247 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let config_file = settings_path().display().to_string();
-        card(t)
-            .p(px(20.))
+        let github_mirror = if self.settings.update_github_mirror.trim().is_empty() {
+            "未设置（使用内置镜像）".to_string()
+        } else {
+            self.settings.update_github_mirror.clone()
+        };
+        let pypi_mirror = if self.settings.update_pypi_mirror.trim().is_empty() {
+            "未设置（使用内置镜像）".to_string()
+        } else {
+            self.settings.update_pypi_mirror.clone()
+        };
+        div()
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .child(section_title(t, "本地存储", "配置与日志位置"))
+            .gap(px(16.))
             .child(
-                div()
-                    .font_family(crate::app::data_font())
-                    .text_size(px(10.5))
-                    .line_height(px(16.))
-                    .text_color(t.text_muted)
-                    .child(config_file),
-            )
-            .child(
-                div()
+                card(t)
+                    .p(px(20.))
                     .flex()
-                    .flex_row()
-                    .gap(px(8.))
-                    .child(small_button(
-                        "open-app-config-dir",
-                        "打开目录",
-                        ButtonKind::Outline,
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(section_title(
                         t,
-                        false,
-                        cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.open_config_dir(cx);
-                        }),
+                        "更新渠道",
+                        "启动器安装和更新托管 ww-manager 后端时使用的下载源",
                     ))
-                    .child(small_button(
-                        "save-app-settings",
-                        "保存设置",
-                        ButtonKind::Filled,
+                    .child(setting_row(
                         t,
-                        false,
-                        cx.listener(|this, _: &ClickEvent, _, cx| {
-                            match this.settings.save() {
-                                Ok(()) => this.notify_ok("应用设置已保存"),
-                                Err(error) => this.notify_error(error),
-                            }
-                            cx.notify();
-                        }),
+                        "渠道",
+                        "自动：官方源优先，失败后回退镜像；仅官方：不使用镜像；仅镜像：只使用镜像源",
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(segmented_option(
+                                "update-channel-auto",
+                                "自动",
+                                self.settings.update_channel == "auto",
+                                t,
+                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.set_setting(cx, |settings| {
+                                        settings.update_channel = "auto".into();
+                                    });
+                                }),
+                            ))
+                            .child(segmented_option(
+                                "update-channel-official",
+                                "仅官方",
+                                self.settings.update_channel == "official",
+                                t,
+                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.set_setting(cx, |settings| {
+                                        settings.update_channel = "official".into();
+                                    });
+                                }),
+                            ))
+                            .child(segmented_option(
+                                "update-channel-mirror",
+                                "仅镜像",
+                                self.settings.update_channel == "mirror",
+                                t,
+                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.set_setting(cx, |settings| {
+                                        settings.update_channel = "mirror".into();
+                                    });
+                                }),
+                            )),
                     ))
-                    .child(small_button(
-                        "reset-app-settings",
-                        "恢复默认",
-                        ButtonKind::Outline,
-                        t,
-                        false,
-                        cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.reset_app_settings(window, cx);
-                        }),
-                    )),
+                    .child(
+                        soft_card(t)
+                            .px(px(14.))
+                            .py(px(11.))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(t.text)
+                                            .child("自定义 GitHub 代理前缀"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(t.text_muted)
+                                            .child("用于 uv 发布包和 Python 解释器"),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(crate::app::data_font())
+                                            .text_size(px(11.))
+                                            .text_color(t.text_secondary)
+                                            .child(github_mirror),
+                                    ),
+                            )
+                            .child(small_button(
+                                "edit-update-github-mirror",
+                                "编辑",
+                                ButtonKind::Outline,
+                                t,
+                                false,
+                                cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.open_update_mirror_editor(
+                                        crate::app::UpdateMirrorField::Github,
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                            )),
+                    )
+                    .child(
+                        soft_card(t)
+                            .px(px(14.))
+                            .py(px(11.))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(t.text)
+                                            .child("自定义 PyPI 索引"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(t.text_muted)
+                                            .child("用于安装和更新 ww-manager 及其依赖"),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(crate::app::data_font())
+                                            .text_size(px(11.))
+                                            .text_color(t.text_secondary)
+                                            .child(pypi_mirror),
+                                    ),
+                            )
+                            .child(small_button(
+                                "edit-update-pypi-mirror",
+                                "编辑",
+                                ButtonKind::Outline,
+                                t,
+                                false,
+                                cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.open_update_mirror_editor(
+                                        crate::app::UpdateMirrorField::Pypi,
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .line_height(px(17.))
+                            .text_color(t.text_faint)
+                            .child("修改后立即写入应用设置。自定义项留空时使用内置镜像；环境变量 WW_LAUNCHER_UPDATE_CHANNEL、WW_LAUNCHER_GITHUB_MIRROR、WW_LAUNCHER_PYPI_MIRROR 可临时覆盖设置。"),
+                    ),
             )
             .child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(t.text_faint)
-                    .child("恢复默认只重置启动器外观与启动参数，不会清除游戏目录与已下载文件。"),
+                card(t)
+                    .p(px(20.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(section_title(t, "本地存储", "配置与日志位置"))
+                    .child(
+                        div()
+                            .font_family(crate::app::data_font())
+                            .text_size(px(10.5))
+                            .line_height(px(16.))
+                            .text_color(t.text_muted)
+                            .child(config_file),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(8.))
+                            .child(small_button(
+                                "open-app-config-dir",
+                                "打开目录",
+                                ButtonKind::Outline,
+                                t,
+                                false,
+                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.open_config_dir(cx);
+                                }),
+                            ))
+                            .child(small_button(
+                                "save-app-settings",
+                                "保存设置",
+                                ButtonKind::Filled,
+                                t,
+                                false,
+                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    match this.settings.save() {
+                                        Ok(()) => this.notify_ok("应用设置已保存"),
+                                        Err(error) => this.notify_error(error),
+                                    }
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(small_button(
+                                "reset-app-settings",
+                                "恢复默认",
+                                ButtonKind::Outline,
+                                t,
+                                false,
+                                cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.reset_app_settings(window, cx);
+                                }),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(t.text_faint)
+                            .child("恢复默认只重置启动器外观与启动参数，不会清除游戏目录与已下载文件。"),
+                    ),
             )
     }
 
@@ -1658,6 +1813,11 @@ impl LauncherView {
                             .gap(px(10.))
                             .when(active, |row| row.bg(t.selected))
                             .cursor_pointer()
+                            .hover(move |style| {
+                                style
+                                    .bg(if active { t.selected } else { t.chip_hover })
+                                    .border_color(t.accent.opacity(0.55))
+                            })
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.tier_open = false;
                                 if active {

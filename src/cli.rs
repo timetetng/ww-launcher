@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use ww_launcher::backend::{BackendClient, BackendConfig, BackendError, BackendEvent};
+use ww_launcher::managed;
 
 use crate::model::{
     self, AppSettings, ConfigSnapshot, RealStatus, ResourceTier, UpdateCheck, game_path_from,
@@ -132,9 +133,7 @@ impl Command {
             Self::Wallpaper(WallpaperCmd::Remove { .. }) => "wallpaper.remove",
             Self::Wallpaper(WallpaperCmd::Pack(PackCmd::Status)) => "wallpaper.pack.status",
             Self::Wallpaper(WallpaperCmd::Pack(PackCmd::Install)) => "wallpaper.pack.install",
-            Self::Wallpaper(WallpaperCmd::Pack(PackCmd::Remove { .. })) => {
-                "wallpaper.pack.remove"
-            }
+            Self::Wallpaper(WallpaperCmd::Pack(PackCmd::Remove { .. })) => "wallpaper.pack.remove",
             Self::Backend(BackendCmd::Version) => "backend.version",
             Self::Backend(BackendCmd::Update { .. }) => "backend.update",
         }
@@ -201,10 +200,7 @@ enum ResourceCmd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CleanCmd {
     List,
-    Delete {
-        keys: Vec<String>,
-        yes: bool,
-    },
+    Delete { keys: Vec<String>, yes: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,31 +218,17 @@ enum ServerCmd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ConfigCmd {
     List,
-    Get {
-        key: String,
-    },
-    Set {
-        key: String,
-        value: String,
-    },
-    Unset {
-        key: String,
-    },
+    Get { key: String },
+    Set { key: String, value: String },
+    Unset { key: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum WallpaperCmd {
     Status,
-    Set {
-        path: String,
-        kind: Option<String>,
-    },
-    Use {
-        key: String,
-    },
-    Remove {
-        yes: bool,
-    },
+    Set { path: String, kind: Option<String> },
+    Use { key: String },
+    Remove { yes: bool },
     Pack(PackCmd),
 }
 
@@ -254,17 +236,13 @@ enum WallpaperCmd {
 enum PackCmd {
     Status,
     Install,
-    Remove {
-        yes: bool,
-    },
+    Remove { yes: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum BackendCmd {
     Version,
-    Update {
-        yes: bool,
-    },
+    Update { yes: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -343,9 +321,7 @@ impl<'a> CliIo<'a> {
 
     fn log(&self, level: &str, message: &str) {
         if self.json {
-            self.errln(
-                &json!({"type": "log", "level": level, "message": message}).to_string(),
-            );
+            self.errln(&json!({"type": "log", "level": level, "message": message}).to_string());
         } else {
             self.errln(&format!("[{level}] {message}"));
         }
@@ -377,8 +353,12 @@ impl<'a> CliIo<'a> {
                 .to_string(),
             );
         } else {
-            let total = total.map(|v| format!("{v:.2}")).unwrap_or_else(|| "?".into());
-            let speed = speed.map(|v| format!("{v:.2}")).unwrap_or_else(|| "-".into());
+            let total = total
+                .map(|v| format!("{v:.2}"))
+                .unwrap_or_else(|| "?".into());
+            let speed = speed
+                .map(|v| format!("{v:.2}"))
+                .unwrap_or_else(|| "-".into());
             self.errln(&format!(
                 "progress task={task_id} kind={} label={label:?} completed={completed:.2} total={total} speed={speed} state={state}",
                 kind.unwrap_or("")
@@ -540,11 +520,7 @@ fn parse_args(args: &[String]) -> Result<Parsed, CliError> {
     if tokens.is_empty() {
         return Err(CliError::usage("缺少子命令"));
     }
-    if tokens[0] == "help"
-        || tokens
-            .iter()
-            .any(|arg| arg == "--help" || arg == "-h")
-    {
+    if tokens[0] == "help" || tokens.iter().any(|arg| arg == "--help" || arg == "-h") {
         return Ok(Parsed::Help);
     }
     if tokens[0] == "--version" || tokens[0] == "-V" {
@@ -602,7 +578,10 @@ fn parse_command(tokens: &[String]) -> Result<Command, CliError> {
     }
 }
 
-fn subcommand<'a>(tokens: &'a [String], command: &str) -> Result<(&'a str, &'a [String]), CliError> {
+fn subcommand<'a>(
+    tokens: &'a [String],
+    command: &str,
+) -> Result<(&'a str, &'a [String]), CliError> {
     let Some(name) = tokens.first() else {
         return Err(CliError::usage(format!("{command} 缺少子命令")));
     };
@@ -1156,9 +1135,7 @@ fn drain_backend_events(client: &BackendClient, io: &CliIo<'_>) {
     for event in client.drain_events() {
         match event {
             BackendEvent::Ready { .. } => {}
-            BackendEvent::Log {
-                level, message, ..
-            } => io.log(&level, &message),
+            BackendEvent::Log { level, message, .. } => io.log(&level, &message),
             BackendEvent::Progress {
                 task_id,
                 kind,
@@ -1187,11 +1164,7 @@ fn drain_backend_events(client: &BackendClient, io: &CliIo<'_>) {
     }
 }
 
-fn run_backend_op<T, F>(
-    client: &BackendClient,
-    io: &CliIo<'_>,
-    task: F,
-) -> Result<T, CliError>
+fn run_backend_op<T, F>(client: &BackendClient, io: &CliIo<'_>, task: F) -> Result<T, CliError>
 where
     T: Send + 'static,
     F: FnOnce(BackendClient) -> T + Send + 'static,
@@ -1288,9 +1261,7 @@ fn execute(global: Global, command: Command, io: &CliIo<'_>) -> Result<Value, Cl
         Command::Resource(command) => execute_resource(&global, command, io),
         Command::Clean(command) => execute_clean(&global, command, io),
         Command::Server(command) => execute_server(&global, command, io),
-        Command::Config(command) => {
-            run_config_at(command, &model::settings_path())
-        }
+        Command::Config(command) => run_config_at(command, &model::settings_path()),
         Command::Wallpaper(command) => execute_wallpaper(command, io),
         Command::Backend(command) => execute_backend(&global, command, io),
     }
@@ -1300,9 +1271,7 @@ fn execute_status(global: &Global) -> Result<Value, CliError> {
     let settings = AppSettings::load();
     let client = spawn_backend()?;
     let mut game_dir = resolve_optional_game_dir(&settings, global, Some(&client));
-    let status_value = client
-        .status(game_dir.as_deref())
-        .map_err(backend_error)?;
+    let status_value = client.status(game_dir.as_deref()).map_err(backend_error)?;
     let status = RealStatus::from_value(&status_value).map_err(CliError::runtime)?;
     if game_dir.is_none() {
         game_dir = status
@@ -1386,8 +1355,7 @@ fn execute_game(global: &Global, command: GameCmd, io: &CliIo<'_>) -> Result<Val
                 None
             };
             let game_dir = resolve_game_dir(&settings, global, client.as_ref())?;
-            let stopped =
-                runtime::stop_game(&game_dir, &settings).map_err(CliError::runtime)?;
+            let stopped = runtime::stop_game(&game_dir, &settings).map_err(CliError::runtime)?;
             Ok(json!({
                 "stopped_processes": stopped,
                 "game_dir": game_dir.display().to_string(),
@@ -1450,7 +1418,9 @@ fn execute_game(global: &Global, command: GameCmd, io: &CliIo<'_>) -> Result<Val
         }
         GameCmd::Update { check, yes } => {
             if !check && !yes {
-                return Err(CliError::usage("game update 需要 --yes 确认（或使用 --check 仅检查）"));
+                return Err(CliError::usage(
+                    "game update 需要 --yes 确认（或使用 --check 仅检查）",
+                ));
             }
             let settings = AppSettings::load();
             let client = spawn_backend()?;
@@ -1515,7 +1485,11 @@ fn require_yes(yes: bool, action: &str) -> Result<(), CliError> {
     }
 }
 
-fn execute_runtime(global: &Global, command: RuntimeCmd, io: &CliIo<'_>) -> Result<Value, CliError> {
+fn execute_runtime(
+    global: &Global,
+    command: RuntimeCmd,
+    io: &CliIo<'_>,
+) -> Result<Value, CliError> {
     let settings = AppSettings::load();
     match command {
         RuntimeCmd::Status => {
@@ -1550,6 +1524,7 @@ fn execute_runtime(global: &Global, command: RuntimeCmd, io: &CliIo<'_>) -> Resu
                 no_install,
                 check_only: check,
                 rebuild,
+                cancel: None,
             };
             let mut log = |line: String| io.log("info", &line);
             let outcome = runtime::setup_linux(&settings, &game_dir, &options, &mut log)
@@ -1625,8 +1600,8 @@ fn execute_clean(global: &Global, command: CleanCmd, io: &CliIo<'_>) -> Result<V
         CleanCmd::Delete { keys, .. } => {
             let list = client.clean_list(&game_dir).map_err(backend_error)?;
             let categories = model::parse_clean_categories(&list).map_err(CliError::runtime)?;
-            let targets = ops::resolve_clean_targets(&categories, &keys)
-                .map_err(CliError::runtime)?;
+            let targets =
+                ops::resolve_clean_targets(&categories, &keys).map_err(CliError::runtime)?;
             let result = run_backend_op(&client, io, move |client| {
                 ops::delete_clean_targets(&client, &game_dir, &targets)
             })?;
@@ -1685,8 +1660,8 @@ fn run_config_at(command: ConfigCmd, path: &Path) -> Result<Value, CliError> {
         }
         ConfigCmd::Set { key, value } => {
             let mut settings = AppSettings::load_from(path);
-            let normalized = model::config_set_value(&mut settings, &key, &value)
-                .map_err(CliError::runtime)?;
+            let normalized =
+                model::config_set_value(&mut settings, &key, &value).map_err(CliError::runtime)?;
             settings.save_to(path).map_err(CliError::runtime)?;
             Ok(json!({
                 "key": key,
@@ -1812,6 +1787,26 @@ fn execute_backend(
         }
         BackendCmd::Update { yes } => {
             require_yes(yes, "更新 ww-manager")?;
+            let settings = AppSettings::load();
+            let program = managed::resolve_ww_program();
+            if managed::is_managed(Path::new(&program)) {
+                let config = managed::UpdateConfig::from_settings(
+                    &settings.update_channel,
+                    &settings.update_github_mirror,
+                    &settings.update_pypi_mirror,
+                );
+                let cancel = AtomicBool::new(false);
+                let mut log = |level: &'static str, message: String| {
+                    io.log(level, &message);
+                };
+                let version =
+                    managed::update(&cancel, &config, &mut log).map_err(CliError::runtime)?;
+                return Ok(json!({
+                    "success": true,
+                    "method": "managed",
+                    "version": version,
+                }));
+            }
             let client = spawn_backend()?;
             let result = run_backend_op(&client, io, |client| client.update())?;
             result.map_err(backend_error)
@@ -1841,14 +1836,7 @@ mod tests {
                 Command::Status
             )
         );
-        let parsed = parse_args(&args(&[
-            "game",
-            "launch",
-            "--tier",
-            "UHD",
-            "--json",
-        ]))
-        .unwrap();
+        let parsed = parse_args(&args(&["game", "launch", "--tier", "UHD", "--json"])).unwrap();
         assert_eq!(
             parsed,
             Parsed::Run(
@@ -1905,10 +1893,7 @@ mod tests {
     fn parses_help_version_and_nested_commands() {
         assert_eq!(parse_args(&args(&["--help"])).unwrap(), Parsed::Help);
         assert_eq!(parse_args(&args(&["help"])).unwrap(), Parsed::Help);
-        assert_eq!(
-            parse_args(&args(&["--version"])).unwrap(),
-            Parsed::Version
-        );
+        assert_eq!(parse_args(&args(&["--version"])).unwrap(), Parsed::Version);
         let parsed = parse_args(&args(&["wallpaper", "pack", "remove", "--yes"])).unwrap();
         assert_eq!(
             parsed,
@@ -1994,7 +1979,11 @@ mod tests {
         let mut stderr = Vec::new();
         {
             let io = CliIo::new(true, &mut stdout, &mut stderr);
-            emit_success(&io, "config.get", json!({"key": "wave_motion", "value": true}));
+            emit_success(
+                &io,
+                "config.get",
+                json!({"key": "wave_motion", "value": true}),
+            );
             emit_error(&io, "config.get", &error);
         }
         let output = String::from_utf8(stdout).unwrap();
@@ -2024,7 +2013,15 @@ mod tests {
         {
             let io = CliIo::new(true, &mut stdout, &mut stderr);
             io.log("info", "hello");
-            io.progress(1, Some("download"), "pack", 1.0, Some(2.0), Some(3.0), "updated");
+            io.progress(
+                1,
+                Some("download"),
+                "pack",
+                1.0,
+                Some(2.0),
+                Some(3.0),
+                "updated",
+            );
         }
         assert!(stdout.is_empty());
         let text = String::from_utf8(stderr).unwrap();

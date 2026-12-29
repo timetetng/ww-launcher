@@ -17,12 +17,28 @@ pub enum ButtonKind {
     Danger,
 }
 
+fn button_hover(kind: ButtonKind, t: Palette) -> (Hsla, Hsla) {
+    match kind {
+        ButtonKind::Filled => (t.accent_hover, t.accent),
+        ButtonKind::Tonal => (
+            t.primary_container.blend(t.accent.opacity(0.22)),
+            t.accent.opacity(0.62),
+        ),
+        ButtonKind::Outline => (t.row_hover, t.accent.opacity(0.6)),
+        ButtonKind::Text => (t.row_hover, t.accent.opacity(0.4)),
+        ButtonKind::Danger => (
+            t.error_container.blend(t.error.opacity(0.22)),
+            t.error,
+        ),
+    }
+}
+
 pub fn card(t: Palette) -> gpui_kit::Div {
     div()
         .rounded(px(24.))
         .bg(t.card_bg)
         .border_1()
-        .border_color(rgba(0xFFFFFF24))
+        .border_color(t.border)
 }
 
 pub fn glass(t: Palette) -> gpui_kit::Div {
@@ -30,7 +46,7 @@ pub fn glass(t: Palette) -> gpui_kit::Div {
         .rounded(px(20.))
         .bg(t.glass_bg)
         .border_1()
-        .border_color(rgba(0xFFFFFF2E))
+        .border_color(t.border_soft)
 }
 
 pub fn soft_card(t: Palette) -> gpui_kit::Div {
@@ -38,7 +54,7 @@ pub fn soft_card(t: Palette) -> gpui_kit::Div {
         .rounded(px(18.))
         .bg(t.soft_bg)
         .border_1()
-        .border_color(rgba(0xFFFFFF1F))
+        .border_color(t.border_soft)
 }
 
 pub fn icon_button(
@@ -70,28 +86,22 @@ pub fn button(
     disabled: bool,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let (bg, hover_bg, fg, border) = match kind {
-        ButtonKind::Filled => (t.accent, t.accent_hover, t.on_accent, t.accent),
+    let (bg, fg, border) = match kind {
+        ButtonKind::Filled => (t.accent, t.on_accent, t.accent),
         ButtonKind::Tonal => (
             t.primary_container,
-            t.secondary_container,
             t.on_primary_container,
             t.primary_container,
         ),
-        ButtonKind::Outline => (Hsla::from(rgba(0x00000000)), t.row_hover, t.text, t.border),
+        ButtonKind::Outline => (Hsla::from(rgba(0x00000000)), t.text, t.border),
         ButtonKind::Text => (
             Hsla::from(rgba(0x00000000)),
-            t.row_hover,
             t.accent,
             Hsla::from(rgba(0x00000000)),
         ),
-        ButtonKind::Danger => (
-            t.error_container,
-            t.error_container,
-            t.on_error_container,
-            t.error,
-        ),
+        ButtonKind::Danger => (t.error_container, t.on_error_container, t.error),
     };
+    let (hover_bg, hover_border) = button_hover(kind, t);
     div()
         .id(id)
         .h(px(40.))
@@ -108,7 +118,7 @@ pub fn button(
         .when(!disabled, |button| {
             button
                 .cursor_pointer()
-                .hover(move |style| style.bg(hover_bg))
+                .hover(move |style| style.bg(hover_bg).border_color(hover_border))
                 .on_click(on_click)
         })
         .when(disabled, |button| button.opacity(0.42))
@@ -129,28 +139,22 @@ pub fn small_button(
     disabled: bool,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let (bg, hover_bg, fg, border) = match kind {
-        ButtonKind::Filled => (t.accent, t.accent_hover, t.on_accent, t.accent),
+    let (bg, fg, border) = match kind {
+        ButtonKind::Filled => (t.accent, t.on_accent, t.accent),
         ButtonKind::Tonal => (
             t.primary_container,
-            t.secondary_container,
             t.on_primary_container,
             t.primary_container,
         ),
-        ButtonKind::Outline => (Hsla::from(rgba(0x00000000)), t.row_hover, t.text, t.border),
+        ButtonKind::Outline => (Hsla::from(rgba(0x00000000)), t.text, t.border),
         ButtonKind::Text => (
             Hsla::from(rgba(0x00000000)),
-            t.row_hover,
             t.accent,
             Hsla::from(rgba(0x00000000)),
         ),
-        ButtonKind::Danger => (
-            t.error_container,
-            t.error_container,
-            t.on_error_container,
-            t.error,
-        ),
+        ButtonKind::Danger => (t.error_container, t.on_error_container, t.error),
     };
+    let (hover_bg, hover_border) = button_hover(kind, t);
     div()
         .id(id)
         .h(px(32.))
@@ -166,7 +170,7 @@ pub fn small_button(
         .when(!disabled, |button| {
             button
                 .cursor_pointer()
-                .hover(move |style| style.bg(hover_bg))
+                .hover(move |style| style.bg(hover_bg).border_color(hover_border))
                 .on_click(on_click)
         })
         .when(disabled, |button| button.opacity(0.42))
@@ -195,21 +199,17 @@ pub fn icon_text_button(
         ButtonKind::Text => t.accent,
         ButtonKind::Outline => t.text,
     };
-    let (bg, hover_bg, border) = match button_kind {
-        ButtonKind::Filled => (t.accent, t.accent_hover, t.accent),
-        ButtonKind::Tonal => (
-            t.primary_container,
-            t.secondary_container,
-            t.primary_container,
-        ),
-        ButtonKind::Outline => (Hsla::from(rgba(0x00000000)), t.row_hover, t.border),
+    let (bg, border) = match button_kind {
+        ButtonKind::Filled => (t.accent, t.accent),
+        ButtonKind::Tonal => (t.primary_container, t.primary_container),
+        ButtonKind::Outline => (Hsla::from(rgba(0x00000000)), t.border),
         ButtonKind::Text => (
             Hsla::from(rgba(0x00000000)),
-            t.row_hover,
             Hsla::from(rgba(0x00000000)),
         ),
-        ButtonKind::Danger => (t.error_container, t.error_container, t.error),
+        ButtonKind::Danger => (t.error_container, t.error),
     };
+    let (hover_bg, hover_border) = button_hover(button_kind, t);
     div()
         .id(id)
         .h(px(36.))
@@ -225,7 +225,7 @@ pub fn icon_text_button(
         .when(!disabled, |button| {
             button
                 .cursor_pointer()
-                .hover(move |style| style.bg(hover_bg))
+                .hover(move |style| style.bg(hover_bg).border_color(hover_border))
                 .on_click(on_click)
         })
         .when(disabled, |button| button.opacity(0.42))
@@ -282,6 +282,14 @@ pub fn toggle_switch(
         .when(checked, |row| row.justify_end())
         .px(px(3.))
         .cursor_pointer()
+        .hover(move |style| {
+            let style = style.border_color(t.accent.opacity(0.6));
+            if checked {
+                style.bg(t.accent_hover)
+            } else {
+                style.bg(t.row_hover)
+            }
+        })
         .on_click(on_click)
         .child(div().size(px(18.)).rounded_full().bg(if checked {
             t.on_accent
@@ -318,11 +326,13 @@ pub fn segmented_option(
         .justify_center()
         .cursor_pointer()
         .hover(move |style| {
-            style.bg(if selected {
-                t.primary_container
-            } else {
-                t.row_hover
-            })
+            style
+                .bg(if selected {
+                    t.primary_container.blend(t.accent.opacity(0.16))
+                } else {
+                    t.row_hover
+                })
+                .border_color(t.accent.opacity(0.55))
         })
         .on_click(on_click)
         .child(
@@ -561,143 +571,133 @@ fn clavis_wave_bar(
     let active = progress.is_some();
     let phase = if animate { phase } else { 0.25 };
 
-    div()
-        .relative()
-        .w_full()
-        .h(px(height))
-        .child(
-            gpui_kit::canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let width = bounds.size.width.as_f32();
-                    let height = bounds.size.height.as_f32();
-                    if width <= 0.0 || height <= 0.0 {
-                        return;
+    div().relative().w_full().h(px(height)).child(
+        gpui_kit::canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let width = bounds.size.width.as_f32();
+                let height = bounds.size.height.as_f32();
+                if width <= 0.0 || height <= 0.0 {
+                    return;
+                }
+                let origin = bounds.origin;
+                let center_y = height * 0.5;
+                let to_point = |x: f32, y: f32| point(origin.x + px(x), origin.y + px(y));
+                let draw_track = |start: f32, end: f32, window: &mut Window| {
+                    if end > start + 0.5 {
+                        paint_polyline(
+                            &[
+                                to_point(start + radius, center_y),
+                                to_point((end - radius).max(start + radius), center_y),
+                            ],
+                            track_height,
+                            track_color,
+                            window,
+                        );
                     }
-                    let origin = bounds.origin;
-                    let center_y = height * 0.5;
-                    let to_point =
-                        |x: f32, y: f32| point(origin.x + px(x), origin.y + px(y));
-                    let draw_track = |start: f32, end: f32, window: &mut Window| {
-                        if end > start + 0.5 {
-                            paint_polyline(
-                                &[
-                                    to_point(start + radius, center_y),
-                                    to_point((end - radius).max(start + radius), center_y),
-                                ],
-                                track_height,
-                                track_color,
-                                window,
-                            );
+                };
+                if !active {
+                    draw_track(0.0, width, window);
+                    return;
+                }
+                let playhead_ratio = if indeterminate {
+                    let cycle = phase.rem_euclid(1.0);
+                    let triangle = 1.0 - (2.0 * cycle - 1.0).abs();
+                    0.06 + 0.86 * triangle
+                } else {
+                    ratio.clamp(0.0, 1.0)
+                };
+                let visual_x = width * playhead_ratio;
+                let has_split = visual_x > 0.0 && visual_x < width;
+                let played_end = if has_split {
+                    (visual_x - gap * 0.5).max(0.0)
+                } else {
+                    visual_x.clamp(0.0, width)
+                };
+                let remaining_start = if has_split {
+                    (visual_x + gap * 0.5).min(width)
+                } else {
+                    visual_x.clamp(0.0, width)
+                };
+                if remaining_start < width {
+                    draw_track(remaining_start, width, window);
+                }
+                if played_end <= 0.5 {
+                    return;
+                }
+                let mut builder = PathBuilder::fill();
+                if played_end < radius * 2.0 {
+                    let r = played_end * 0.5;
+                    let steps = 16usize;
+                    for index in 0..=steps {
+                        let angle = index as f32 / steps as f32 * std::f32::consts::TAU;
+                        let p = to_point(r + angle.cos() * r, center_y + angle.sin() * r);
+                        if index == 0 {
+                            builder.move_to(p);
+                        } else {
+                            builder.line_to(p);
                         }
-                    };
-                    if !active {
-                        draw_track(0.0, width, window);
-                        return;
                     }
-                    let playhead_ratio = if indeterminate {
-                        let cycle = phase.rem_euclid(1.0);
-                        let triangle = 1.0 - (2.0 * cycle - 1.0).abs();
-                        0.06 + 0.86 * triangle
-                    } else {
-                        ratio.clamp(0.0, 1.0)
-                    };
-                    let visual_x = width * playhead_ratio;
-                    let has_split = visual_x > 0.0 && visual_x < width;
-                    let played_end = if has_split {
-                        (visual_x - gap * 0.5).max(0.0)
-                    } else {
-                        visual_x.clamp(0.0, width)
-                    };
-                    let remaining_start = if has_split {
-                        (visual_x + gap * 0.5).min(width)
-                    } else {
-                        visual_x.clamp(0.0, width)
-                    };
-                    if remaining_start < width {
-                        draw_track(remaining_start, width, window);
+                    builder.close();
+                } else {
+                    let end_center = played_end - radius;
+                    let half = track_height * 0.5;
+                    let arc_steps = 12usize;
+                    builder.move_to(to_point(end_center, center_y + half));
+                    builder.line_to(to_point(radius, center_y + half));
+                    for index in 1..=arc_steps {
+                        let t = index as f32 / arc_steps as f32;
+                        let angle = std::f32::consts::FRAC_PI_2 + t * std::f32::consts::PI;
+                        builder.line_to(to_point(
+                            radius + angle.cos() * radius,
+                            center_y + angle.sin() * radius,
+                        ));
                     }
-                    if played_end <= 0.5 {
-                        return;
-                    }
-                    let mut builder = PathBuilder::fill();
-                    if played_end < radius * 2.0 {
-                        let r = played_end * 0.5;
-                        let steps = 16usize;
-                        for index in 0..=steps {
-                            let angle = index as f32 / steps as f32 * std::f32::consts::TAU;
-                            let p = to_point(
-                                r + angle.cos() * r,
-                                center_y + angle.sin() * r,
-                            );
-                            if index == 0 {
-                                builder.move_to(p);
-                            } else {
-                                builder.line_to(p);
-                            }
+                    let top_left = radius;
+                    let top_right = end_center;
+                    let samples = ((top_right - top_left) / 1.5).ceil().max(8.0) as usize;
+                    for index in 0..=samples {
+                        let t = index as f32 / samples as f32;
+                        let x = top_left + (top_right - top_left) * t;
+                        let left_dist = x - radius;
+                        let right_dist = end_center - x;
+                        let mut envelope = 1.0_f32;
+                        if left_dist < fade_length {
+                            envelope =
+                                (left_dist / fade_length * std::f32::consts::FRAC_PI_2).sin();
                         }
-                        builder.close();
-                    } else {
-                        let end_center = played_end - radius;
-                        let half = track_height * 0.5;
-                        let arc_steps = 12usize;
-                        builder.move_to(to_point(end_center, center_y + half));
-                        builder.line_to(to_point(radius, center_y + half));
-                        for index in 1..=arc_steps {
-                            let t = index as f32 / arc_steps as f32;
-                            let angle = std::f32::consts::FRAC_PI_2 + t * std::f32::consts::PI;
-                            builder.line_to(to_point(
-                                radius + angle.cos() * radius,
-                                center_y + angle.sin() * radius,
-                            ));
+                        if right_dist < fade_length {
+                            let right_env =
+                                (right_dist / fade_length * std::f32::consts::FRAC_PI_2).sin();
+                            envelope = envelope.min(right_env);
                         }
-                        let top_left = radius;
-                        let top_right = end_center;
-                        let samples = ((top_right - top_left) / 1.5).ceil().max(8.0) as usize;
-                        for index in 0..=samples {
-                            let t = index as f32 / samples as f32;
-                            let x = top_left + (top_right - top_left) * t;
-                            let left_dist = x - radius;
-                            let right_dist = end_center - x;
-                            let mut envelope = 1.0_f32;
-                            if left_dist < fade_length {
-                                envelope = (left_dist / fade_length * std::f32::consts::FRAC_PI_2).sin();
-                            }
-                            if right_dist < fade_length {
-                                let right_env = (right_dist / fade_length
-                                    * std::f32::consts::FRAC_PI_2)
-                                    .sin();
-                                envelope = envelope.min(right_env);
-                            }
-                            let wave1 = (x * wave_frequency - phase * std::f32::consts::TAU).sin();
-                            let wave2 = (x * wave_frequency * secondary_frequency
-                                - phase * std::f32::consts::TAU * 2.0)
-                                .sin()
-                                * secondary_amplitude;
-                            let combined = ((wave1 + wave2 + wave_bias) / (2.0 * wave_bias))
-                                .clamp(0.0, 1.0);
-                            let y = center_y
-                                - half
-                                - combined * amplitude * envelope.max(0.0);
-                            builder.line_to(to_point(x, y));
-                        }
-                        for index in 0..=arc_steps {
-                            let t = index as f32 / arc_steps as f32;
-                            let angle = -std::f32::consts::FRAC_PI_2 + t * std::f32::consts::PI;
-                            builder.line_to(to_point(
-                                end_center + angle.cos() * radius,
-                                center_y + angle.sin() * radius,
-                            ));
-                        }
-                        builder.close();
+                        let wave1 = (x * wave_frequency - phase * std::f32::consts::TAU).sin();
+                        let wave2 = (x * wave_frequency * secondary_frequency
+                            - phase * std::f32::consts::TAU * 2.0)
+                            .sin()
+                            * secondary_amplitude;
+                        let combined =
+                            ((wave1 + wave2 + wave_bias) / (2.0 * wave_bias)).clamp(0.0, 1.0);
+                        let y = center_y - half - combined * amplitude * envelope.max(0.0);
+                        builder.line_to(to_point(x, y));
                     }
-                    if let Ok(path) = builder.build() {
-                        window.paint_path(path, accent);
+                    for index in 0..=arc_steps {
+                        let t = index as f32 / arc_steps as f32;
+                        let angle = -std::f32::consts::FRAC_PI_2 + t * std::f32::consts::PI;
+                        builder.line_to(to_point(
+                            end_center + angle.cos() * radius,
+                            center_y + angle.sin() * radius,
+                        ));
                     }
-                },
-            )
-            .size_full(),
+                    builder.close();
+                }
+                if let Ok(path) = builder.build() {
+                    window.paint_path(path, accent);
+                }
+            },
         )
+        .size_full(),
+    )
 }
 
 fn dirichlet_phase(phase: f32) -> f32 {

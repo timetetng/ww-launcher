@@ -101,15 +101,9 @@ pub fn execute_game_update(
     }
 }
 
-pub fn resource_state<'a>(
-    resources: Option<&'a [ResourceTier]>,
-    tier: &str,
-) -> &'a str {
+pub fn resource_state<'a>(resources: Option<&'a [ResourceTier]>, tier: &str) -> &'a str {
     resources
-        .and_then(|rows| {
-            rows.iter()
-                .find(|row| row.tier.eq_ignore_ascii_case(tier))
-        })
+        .and_then(|rows| rows.iter().find(|row| row.tier.eq_ignore_ascii_case(tier)))
         .map(|row| row.state.as_str())
         .unwrap_or("missing")
 }
@@ -123,8 +117,7 @@ pub fn install_resource(
     force_md5: Option<bool>,
     config_url: Option<&str>,
 ) -> Result<Value, BackendError> {
-    let force_md5 =
-        force_md5.unwrap_or_else(|| resource_state(resources, tier) == "unverified");
+    let force_md5 = force_md5.unwrap_or_else(|| resource_state(resources, tier) == "unverified");
     client.resource_install(path, tier, config_url, force_md5, force)
 }
 
@@ -162,7 +155,8 @@ pub fn prepare_custom_wallpaper(
     raw: &str,
 ) -> Result<(AppSettings, Vec<CustomImage>), String> {
     let resolved = wallpaper::resolve_user_path(raw);
-    let path = std::fs::canonicalize(&resolved).map_err(|_| "找不到选择的图片或目录。".to_string())?;
+    let path =
+        std::fs::canonicalize(&resolved).map_err(|_| "找不到选择的图片或目录。".to_string())?;
     let images = wallpaper::validate_custom(kind, &path)?;
     let mut next = settings.clone();
     next.custom_wallpaper_kind = Some(kind.to_string());
@@ -277,10 +271,7 @@ mod tests {
             active_tier: Some("HD".into()),
             ..RealStatus::default()
         };
-        assert_eq!(
-            launch_tier(Some(&status), None).as_deref(),
-            Some("HD")
-        );
+        assert_eq!(launch_tier(Some(&status), None).as_deref(), Some("HD"));
         let rows = vec![
             resource("SD", "missing", false),
             resource("HD", "installed", false),
@@ -315,6 +306,7 @@ mod tests {
                     sha256: String::new(),
                     position: String::new(),
                     accent: [0, 0, 0],
+                    theme: None,
                     path: std::path::PathBuf::from("b.png"),
                     installed: false,
                 },
@@ -331,6 +323,7 @@ mod tests {
                     sha256: String::new(),
                     position: String::new(),
                     accent: [0, 0, 0],
+                    theme: None,
                     path: std::path::PathBuf::from("a.png"),
                     installed: true,
                 },

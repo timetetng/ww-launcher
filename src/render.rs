@@ -1,94 +1,91 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent,
+    AnimationExt, ClickEvent, ElementId, FontWeight, MouseButton, MouseMoveEvent, MouseUpEvent,
     ObjectFit, Window, div, img,
-    linear_color_stop, linear_gradient, px, rgba,
+    linear_color_stop, linear_gradient, px,
 };
 
 use crate::app::{LauncherView, Modal, Page};
-use crate::components::{ButtonKind, icon_button, mono, progress_bar, small_button};
+use crate::components::{ButtonKind, icon_button, progress_bar, small_button};
 use crate::icons::{AppIcon, icon};
 use crate::motion;
 use crate::theme::Palette;
 
-fn page_title(page: Page) -> &'static str {
-    match page {
-        Page::Home => "潮汐驾驶台",
-        Page::Install => "安装引导",
-        Page::Clean => "残留清理",
-        Page::Settings => "设置",
-    }
-}
-
-fn page_subtitle(page: Page) -> &'static str {
-    match page {
-        Page::Home => "航行状态与快捷操作",
-        Page::Install => "逐步完成 Linux 运行环境与画质资源部署",
-        Page::Clean => "检查并释放下载缓存、旧补丁与残留文件",
-        Page::Settings => "应用偏好与 ww-manager 配置",
-    }
-}
-
 impl LauncherView {
-    fn render_nav(&self, t: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let items = [
-            (Page::Home, AppIcon::Home, "首页"),
-            (Page::Install, AppIcon::Download, "安装"),
-            (Page::Clean, AppIcon::Trash, "清理"),
-            (Page::Settings, AppIcon::Settings, "设置"),
-        ];
+    fn render_brand(&self, t: Palette) -> impl IntoElement {
         div()
-            .w(px(82.))
-            .h_full()
-            .bg(t.nav)
             .flex()
-            .flex_col()
+            .flex_row()
             .items_center()
-            .pt(px(18.))
-            .pb(px(16.))
             .gap(px(10.))
             .child(
                 div()
                     .relative()
-                    .size(px(44.))
+                    .size(px(32.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon(AppIcon::Orbit, 44., t.accent).absolute().inset_0())
-                    .child(icon(AppIcon::Star, 26., t.gold)),
+                    .child(icon(AppIcon::Orbit, 30., t.accent).absolute().inset_0())
+                    .child(icon(AppIcon::Star, 18., t.gold)),
             )
             .child(
-                mono("ww-launcher", 9., t.text_secondary)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .h(px(20.))
-                    .px(px(5.))
-                    .rounded(px(7.))
-                    .whitespace_nowrap()
-                    .bg(t.primary_container),
+                img(crate::app::asset("brand/wuthering-waves-logo.png"))
+                    .h(px(26.))
+                    .w(px(48.))
+                    .object_fit(ObjectFit::Contain),
             )
-            .child(div().h(px(12.)))
+            .child(div().w(px(1.)).h(px(17.)).bg(t.text_secondary.opacity(0.4)))
+            .child(
+                div()
+                    .font_family(crate::app::ui_font())
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text_secondary)
+                    .child("潮汐驾驶台"),
+            )
+    }
+
+    fn render_nav_menu(&self, t: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let items = [
+            (Page::Home, AppIcon::Home, "首页"),
+            (Page::Install, AppIcon::Download, "安装引导"),
+            (Page::Clean, AppIcon::Trash, "残留清理"),
+            (Page::Settings, AppIcon::Settings, "设置"),
+        ];
+        div()
+            .id("nav-menu")
+            .w(px(216.))
+            .p(px(8.))
+            .rounded(px(20.))
+            .bg(t.card_bg)
+            .border_1()
+            .border_color(t.border)
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .on_click(|_, _, cx| cx.stop_propagation())
             .children(items.into_iter().map(|(page, glyph, label)| {
                 let active = self.page == page;
                 div()
-                    .id(("nav", page as usize))
-                    .w(px(62.))
-                    .py(px(8.))
-                    .rounded(px(19.))
+                    .id(("nav-menu-item", page as usize))
+                    .h(px(38.))
+                    .px(px(10.))
+                    .rounded(px(12.))
                     .flex()
-                    .flex_col()
+                    .flex_row()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(10.))
                     .cursor_pointer()
                     .when(active, |item| item.bg(t.primary_container))
-                    .when(!active, |item| item.hover(|style| style.bg(t.row_hover)))
+                    .when(!active, |item| {
+                        item.hover(move |style| style.bg(t.row_hover))
+                    })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.navigate(page, cx);
                     }))
                     .child(icon(
                         glyph,
-                        20.,
+                        16.,
                         if active {
                             t.on_primary_container
                         } else {
@@ -97,7 +94,7 @@ impl LauncherView {
                     ))
                     .child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(px(12.5))
                             .font_weight(if active {
                                 FontWeight::SEMIBOLD
                             } else {
@@ -106,45 +103,63 @@ impl LauncherView {
                             .text_color(if active {
                                 t.on_primary_container
                             } else {
-                                t.text_muted
+                                t.text_secondary
                             })
                             .child(label),
                     )
             }))
-            .child(div().flex_1())
+            .child(div().h(px(1.)).my(px(4.)).bg(t.border_soft))
             .child(
                 div()
+                    .id("nav-menu-log")
+                    .h(px(36.))
+                    .px(px(10.))
+                    .rounded(px(12.))
                     .flex()
-                    .flex_col()
+                    .flex_row()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(10.))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(t.row_hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.nav_menu_open = false;
+                        this.request_log(cx);
+                    }))
+                    .child(icon(AppIcon::Star, 15., t.text_muted))
                     .child(
                         div()
-                            .size(px(8.))
-                            .rounded_full()
-                            .bg(if self.backend.is_some() {
-                                t.success
-                            } else {
-                                t.error
-                            }),
-                    )
+                            .text_size(px(12.5))
+                            .text_color(t.text_secondary)
+                            .child("抽卡记录"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("nav-menu-update")
+                    .h(px(36.))
+                    .px(px(10.))
+                    .rounded(px(12.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(t.row_hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.nav_menu_open = false;
+                        this.check_updates_manual(cx);
+                    }))
+                    .child(icon(AppIcon::Refresh, 15., t.text_muted))
                     .child(
                         div()
-                            .font_family(crate::app::data_font())
-                            .text_size(px(9.5))
-                            .text_color(t.text_faint)
-                            .child(if self.backend.is_some() {
-                                "LINK"
-                            } else {
-                                "OFF"
-                            }),
+                            .text_size(px(12.5))
+                            .text_color(t.text_secondary)
+                            .child("检查更新"),
                     ),
             )
     }
 
     fn render_topbar(&self, t: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = page_title(self.page);
-        let subtitle = page_subtitle(self.page);
         let wallpaper = &self.wallpapers[self.current];
         let total = self.wallpapers.len();
         let position = self.current + 1;
@@ -161,51 +176,17 @@ impl LauncherView {
         } else {
             t.accent
         };
-        let chrome = rgba(0x061218D9);
-        let chrome_border: Hsla = rgba(0xFFFFFF24).into();
+        let chrome = t.panel;
+        let chrome_border = t.border;
 
         div()
-            .h(px(74.))
+            .h(px(76.))
             .px(px(24.))
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(14.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(if self.page == Page::Home {
-                        div()
-                            .h(px(40.))
-                            .flex()
-                            .items_center()
-                            .child(
-                                img(crate::app::asset("brand/wuthering-waves-logo.png"))
-                                    .w(px(70.))
-                                    .h(px(40.))
-                                    .object_fit(ObjectFit::Contain),
-                            )
-                            .into_any_element()
-                    } else {
-                        div()
-                            .text_size(px(22.))
-                            .font_family(crate::app::ui_font())
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(t.text)
-                            .child(title)
-                            .into_any_element()
-                    })
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(t.text_muted)
-                            .child(subtitle),
-                    ),
-            )
+            .gap(px(12.))
+            .child(div().flex_1().min_w(px(0.)).child(self.render_brand(t)))
             .child(
                 div()
                     .h(px(38.))
@@ -325,7 +306,11 @@ impl LauncherView {
                             .items_center()
                             .gap(px(7.))
                             .cursor_pointer()
-                            .hover(|style| style.bg(t.chip_hover))
+                            .hover(move |style| {
+                                style
+                                    .bg(t.chip_hover)
+                                    .border_color(t.accent.opacity(0.6))
+                            })
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.open_backend_manager(cx);
                             }))
@@ -360,6 +345,33 @@ impl LauncherView {
                             .px(px(2.))
                             .child(
                                 div()
+                                    .id("nav-toggle")
+                                    .h(px(28.))
+                                    .w(px(32.))
+                                    .rounded(px(10.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |style| style.bg(t.chip_hover))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.nav_menu_open = !this.nav_menu_open;
+                                        this.tier_open = false;
+                                        cx.notify();
+                                    }))
+                                    .child(icon(
+                                        AppIcon::Menu,
+                                        16.,
+                                        if self.nav_menu_open {
+                                            t.accent
+                                        } else {
+                                            t.text_secondary
+                                        },
+                                    )),
+                            )
+                            .child(div().w(px(1.)).h(px(16.)).bg(t.border_soft))
+                            .child(
+                                div()
                                     .id("win-min")
                                     .h(px(28.))
                                     .w(px(32.))
@@ -382,7 +394,7 @@ impl LauncherView {
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(rgba(0x7B3631AA)))
+                                    .hover(move |s| s.bg(t.error.opacity(0.20)))
                                     .on_click(|_: &ClickEvent, window, _| window.remove_window())
                                     .child(icon(AppIcon::Close, 14., t.text_secondary)),
                             ),
@@ -594,7 +606,8 @@ impl Render for LauncherView {
                 .unwrap_or_else(|| wallpaper.path.clone());
         let close_tier_overlay = !matches!(self.modal, Modal::None);
         let brightness = self.settings.background_brightness.clamp(20, 100);
-        let dim_alpha = (((100 - brightness) as f32 / 100.0 * 0.85 * 255.0).round() as u32).min(255);
+        let dim_alpha =
+            (((100 - brightness) as f32 / 100.0 * 0.85 * 255.0).round() as u32).min(255);
         div()
             .size_full()
             .relative()
@@ -613,7 +626,7 @@ impl Render for LauncherView {
                 div()
                     .absolute()
                     .inset_0()
-                    .bg(rgba((0x030C12u32 << 8) | dim_alpha)),
+                    .bg(t.ink.opacity(dim_alpha as f32 / 255.0)),
             )
             .child(
                 div()
@@ -624,8 +637,8 @@ impl Render for LauncherView {
                     .h(px(190.))
                     .bg(linear_gradient(
                         180.,
-                        linear_color_stop(rgba(0x030C12CC), 0.0),
-                        linear_color_stop(rgba(0x030C1200), 1.0),
+                        linear_color_stop(t.panel.opacity(0.62), 0.0),
+                        linear_color_stop(t.panel.opacity(0.0), 1.0),
                     )),
             )
             .child(
@@ -637,40 +650,50 @@ impl Render for LauncherView {
                     .h(px(430.))
                     .bg(linear_gradient(
                         180.,
-                        linear_color_stop(rgba(0x030C1200), 0.0),
-                        linear_color_stop(rgba(0x030C12DB), 1.0),
+                        linear_color_stop(t.panel.opacity(0.0), 0.0),
+                        linear_color_stop(t.panel.opacity(0.90), 1.0),
                     )),
             )
             .when(self.page != Page::Home, |root| {
-                root.child(div().absolute().inset_0().bg(rgba(0x030C12A8)))
+                root.child(div().absolute().inset_0().bg(t.panel.opacity(0.70)))
             })
             .child(
                 div()
                     .absolute()
                     .inset_0()
                     .flex()
-                    .flex_row()
-                    .child(self.render_nav(t, cx))
+                    .flex_col()
+                    .child(self.render_topbar(t, cx))
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(0.))
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .child(self.render_topbar(t, cx))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_h(px(0.))
-                                    .relative()
-                                    .child(self.render_page(t, cx)),
-                            )
-                            .when(self.page != Page::Home, |shell| {
-                                shell.child(self.render_footer(t, cx))
-                            }),
-                    ),
+                            .min_h(px(0.))
+                            .relative()
+                            .child(self.render_page(t, cx)),
+                    )
+                    .when(self.page != Page::Home, |shell| {
+                        shell.child(self.render_footer(t, cx))
+                    }),
             )
+            .when(self.nav_menu_open && !close_tier_overlay, |root| {
+                root.child(
+                    div()
+                        .id("nav-menu-overlay")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .flex()
+                        .justify_end()
+                        .items_start()
+                        .pt(px(62.))
+                        .pr(px(24.))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.nav_menu_open = false;
+                            cx.notify();
+                        }))
+                        .child(self.render_nav_menu(t, cx)),
+                )
+            })
             .when(self.tier_open && !close_tier_overlay, |root| {
                 root.child(
                     div()

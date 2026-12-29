@@ -20,12 +20,8 @@ pub struct BackendConfig {
 
 impl Default for BackendConfig {
     fn default() -> Self {
-        let program = std::env::var("WW_LAUNCHER_WW")
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| "ww".to_string());
         Self {
-            program,
+            program: crate::managed::resolve_ww_program(),
             args: Vec::new(),
             envs: Vec::new(),
         }

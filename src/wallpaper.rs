@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::model::settings_path;
+use crate::theme::ThemeColors;
 
 const CATALOG_JSON: &str = include_str!("../assets/wallpaper-pack.catalog.json");
 const USER_AGENT: &str = "ww-launcher-personal-wallpaper-fetch/0.1";
@@ -26,7 +27,9 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk
 
 kind = sys.argv[1]
-title = "选择壁纸目录" if kind == "directory" else "选择壁纸图片"
+title = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else (
+    "选择壁纸目录" if kind == "directory" else "选择壁纸图片"
+)
 action = (
     Gtk.FileChooserAction.SELECT_FOLDER
     if kind == "directory"
@@ -88,6 +91,7 @@ pub struct WallpaperPackItem {
     pub sha256: String,
     pub position: String,
     pub accent: [u8; 3],
+    pub theme: Option<ThemeColors>,
     pub path: PathBuf,
     pub installed: bool,
 }
@@ -127,6 +131,52 @@ pub fn pack_dir() -> PathBuf {
 
 fn catalog() -> Vec<CatalogItem> {
     serde_json::from_str(CATALOG_JSON).unwrap_or_default()
+}
+
+fn parse_hex(text: &str) -> Option<[u8; 3]> {
+    let hex = text.trim().strip_prefix('#')?;
+    if hex.len() != 6 {
+        return None;
+    }
+    Some([
+        u8::from_str_radix(&hex[0..2], 16).ok()?,
+        u8::from_str_radix(&hex[2..4], 16).ok()?,
+        u8::from_str_radix(&hex[4..6], 16).ok()?,
+    ])
+}
+
+fn parse_rgb_list(text: &str) -> Option<[u8; 3]> {
+    let channels: Vec<u8> = text
+        .split(',')
+        .filter_map(|part| part.trim().parse::<u8>().ok())
+        .collect();
+    (channels.len() == 3).then(|| [channels[0], channels[1], channels[2]])
+}
+
+fn catalog_theme(theme: &Value) -> Option<ThemeColors> {
+    let field = |key: &str| theme.get(key).and_then(Value::as_str);
+    let hex = |key: &str| field(key).and_then(parse_hex);
+    let rgb = |key: &str| field(key).and_then(parse_rgb_list);
+    let ink = hex("ink")?;
+    let ink1 = hex("ink1")?;
+    let ink2 = hex("ink2")?;
+    let ink3 = hex("ink3")?;
+    Some(ThemeColors {
+        ink,
+        ink1,
+        ink2,
+        ink3,
+        panel: rgb("panelRgb").unwrap_or(ink1),
+        panel_strong: rgb("panelStrongRgb").unwrap_or(ink2),
+        accent: hex("accent")?,
+        accent_bright: hex("accentBright")?,
+        accent_ink: hex("accentInk")?,
+        mist: hex("mist")?,
+        mist2: hex("mist2")?,
+        mist3: hex("mist3")?,
+        gold: hex("gold")?,
+        coral: hex("coral")?,
+    })
 }
 
 fn catalog_accent(theme: &Value) -> [u8; 3] {
@@ -205,6 +255,7 @@ pub fn status() -> WallpaperPackStatus {
             sha256: item.sha256.clone(),
             position: item.position.clone(),
             accent: catalog_accent(&item.theme),
+            theme: catalog_theme(&item.theme),
             path,
             installed,
         });
@@ -398,13 +449,7 @@ pub fn fetch_pack(
             total_bytes,
         ));
     }
-    on_progress(make_progress(
-        "",
-        count,
-        count,
-        total_bytes,
-        total_bytes,
-    ));
+    on_progress(make_progress("", count, count, total_bytes, total_bytes));
     log(
         "success",
         format!("[完成] 官方壁纸包已就绪（{count} 张，校验通过）。"),
@@ -527,8 +572,12 @@ pub fn resolve_user_path(raw: &str) -> PathBuf {
 }
 
 pub fn pick_dialog(kind: &str) -> Result<Option<PathBuf>, String> {
+    pick_dialog_with_title(kind, "")
+}
+
+pub fn pick_dialog_with_title(kind: &str, title: &str) -> Result<Option<PathBuf>, String> {
     let output = Command::new("python3")
-        .args(["-c", PICK_SCRIPT, kind])
+        .args(["-c", PICK_SCRIPT, kind, title])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -562,6 +611,20 @@ mod tests {
         let mut orders: Vec<u32> = items.iter().map(|item| item.order).collect();
         orders.sort_unstable();
         assert_eq!(orders, (1..=23).collect::<Vec<u32>>());
+    }
+
+    #[test]
+    fn catalog_theme_matches_tauri_panel_rgb() {
+        let item = catalog()
+            .into_iter()
+            .find(|item| item.id == "02-suoming")
+            .expect("suoming item");
+        let theme = catalog_theme(&item.theme).expect("suoming theme");
+        assert_eq!(theme.ink1, [0x16, 0x09, 0x09]);
+        assert_eq!(theme.panel, [31, 12, 12]);
+        assert_eq!(theme.panel_strong, [41, 16, 16]);
+        assert_eq!(theme.accent, [0xe7, 0x83, 0x83]);
+        assert_eq!(theme.accent_bright, [0xf0, 0xc1, 0xc1]);
     }
 
     #[test]
