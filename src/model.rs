@@ -77,6 +77,9 @@ pub struct AppSettings {
     pub custom_wallpaper_kind: Option<String>,
     pub custom_wallpaper_path: Option<String>,
     pub skip_server_switch_confirm: bool,
+    pub update_channel: String,
+    pub update_github_mirror: String,
+    pub update_pypi_mirror: String,
 }
 
 impl Default for AppSettings {
@@ -116,6 +119,9 @@ impl Default for AppSettings {
             custom_wallpaper_kind: None,
             custom_wallpaper_path: None,
             skip_server_switch_confirm: false,
+            update_channel: "auto".into(),
+            update_github_mirror: String::new(),
+            update_pypi_mirror: String::new(),
         }
     }
 }
@@ -132,6 +138,13 @@ impl AppSettings {
         if !matches!(self.theme_mode.as_str(), "wallpaper" | "custom") {
             self.theme_mode = "wallpaper".into();
         }
+        if !matches!(self.update_channel.as_str(), "auto" | "official" | "mirror") {
+            self.update_channel = "auto".into();
+        }
+        self.update_github_mirror =
+            normalize_mirror_url_input(&self.update_github_mirror).unwrap_or_default();
+        self.update_pypi_mirror =
+            normalize_mirror_url_input(&self.update_pypi_mirror).unwrap_or_default();
         if self.ui_font.trim().is_empty() {
             self.ui_font = "Noto Sans CJK SC".into();
         }
@@ -212,9 +225,28 @@ impl AppSettings {
     }
 }
 
+pub fn normalize_mirror_url_input(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .ok_or_else(|| "镜像地址必须以 http:// 或 https:// 开头".to_string())?;
+    if rest.is_empty() || rest.starts_with('/') {
+        return Err("镜像地址缺少主机名".to_string());
+    }
+    Ok(if trimmed.ends_with('/') {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}/")
+    })
+}
+
 pub fn config_values(settings: &AppSettings) -> Result<serde_json::Map<String, Value>, String> {
-    let value = serde_json::to_value(settings)
-        .map_err(|error| format!("无法序列化应用设置：{error}"))?;
+    let value =
+        serde_json::to_value(settings).map_err(|error| format!("无法序列化应用设置：{error}"))?;
     value
         .as_object()
         .cloned()
@@ -296,22 +328,28 @@ fn parse_config_value(current: &Value, raw: &str) -> Result<Value, String> {
                 Ok(Value::Array(items))
             }
         }
-        Value::Object(_) => serde_json::from_str(raw.trim())
-            .map_err(|error| format!("应为 JSON 对象：{error}")),
+        Value::Object(_) => {
+            serde_json::from_str(raw.trim()).map_err(|error| format!("应为 JSON 对象：{error}"))
+        }
     }
 }
 
-pub fn config_set_value(
-    settings: &mut AppSettings,
-    key: &str,
-    raw: &str,
-) -> Result<Value, String> {
+pub fn config_set_value(settings: &mut AppSettings, key: &str, raw: &str) -> Result<Value, String> {
     let map = config_values(settings)?;
-    let current = map
-        .get(key)
-        .ok_or_else(|| format!("未知配置项：{key}"))?;
-    let value = parse_config_value(current, raw)
-        .map_err(|error| format!("配置值无效（{key}）：{error}"))?;
+    let current = map.get(key).ok_or_else(|| format!("未知配置项：{key}"))?;
+    let value = if matches!(key, "update_github_mirror" | "update_pypi_mirror") {
+        let raw = parse_config_value(current, raw)
+            .map_err(|error| format!("配置值无效（{key}）：{error}"))?;
+        let raw = raw
+            .as_str()
+            .ok_or_else(|| format!("配置值无效（{key}）：应为字符串"))?;
+        Value::String(
+            normalize_mirror_url_input(raw)
+                .map_err(|error| format!("配置值无效（{key}）：{error}"))?,
+        )
+    } else {
+        parse_config_value(current, raw).map_err(|error| format!("配置值无效（{key}）：{error}"))?
+    };
     let requested = value.clone();
     let mut next_map = map;
     next_map.insert(key.to_string(), value);
@@ -338,8 +376,8 @@ pub fn config_unset_at(path: &Path, key: &str) -> Result<(), String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(format!("无法读取 {}：{error}", path.display())),
     };
-    let mut value: Value = serde_json::from_str(&text)
-        .map_err(|error| format!("配置文件不是有效 JSON：{error}"))?;
+    let mut value: Value =
+        serde_json::from_str(&text).map_err(|error| format!("配置文件不是有效 JSON：{error}"))?;
     let Some(map) = value.as_object_mut() else {
         return Err("配置文件根节点不是 JSON 对象".into());
     };
@@ -409,7 +447,8 @@ impl RealStatus {
                     .map(ToString::to_string)
                     .collect()
             })
-            .unwrap_or_default();        Ok(Self {
+            .unwrap_or_default();
+        Ok(Self {
             game_dir: text("game_dir"),
             server: text("server"),
             game_version: text("game_version"),
@@ -771,7 +810,6 @@ pub fn friendly_error(error: &BackendError) -> String {
     }
 }
 
-
 pub fn game_path_from(settings: &AppSettings, config: Option<&ConfigSnapshot>) -> Option<PathBuf> {
     let raw = if !settings.game_dir.trim().is_empty() {
         settings.game_dir.trim()
@@ -862,6 +900,30 @@ mod tests {
         assert_eq!(tiers[0].tier, "HD");
         assert!(tiers[0].installed());
         assert_eq!(tiers[1].state_label(), "未完成");
+    }
+
+    #[test]
+    fn validates_update_channel_and_mirror_settings() {
+        let mut settings = AppSettings::default();
+        assert_eq!(
+            config_set_value(&mut settings, "update_channel", "mirror").unwrap(),
+            json!("mirror")
+        );
+        assert!(config_set_value(&mut settings, "update_channel", "invalid").is_err());
+        assert_eq!(
+            config_set_value(&mut settings, "update_github_mirror", "https://ghfast.top").unwrap(),
+            json!("https://ghfast.top/")
+        );
+        assert_eq!(
+            config_set_value(
+                &mut settings,
+                "update_pypi_mirror",
+                "https://mirror.example/simple"
+            )
+            .unwrap(),
+            json!("https://mirror.example/simple/")
+        );
+        assert!(config_set_value(&mut settings, "update_pypi_mirror", "ftp://bad").is_err());
     }
 
     #[test]

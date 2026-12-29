@@ -18,12 +18,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Hsla, SharedString, Window, rgba};
 use serde_json::Value;
 use ww_launcher::backend::{BackendClient, BackendConfig, BackendError, BackendEvent};
+use ww_launcher::managed;
 
-use crate::motion;
 use crate::model::{
     AppSettings, CleanCategory, ConfigSnapshot, LogLookup, RealStatus, ResourceTier, UpdateCheck,
     friendly_error,
 };
+use crate::motion;
+use crate::onboarding::OnboardingState;
 use crate::runtime::{self, SetupOptions};
 use crate::theme::{Palette, extract_palette, fallback_palette, palette_from_rgb, parse_hex_color};
 use crate::wallpaper::{self, CustomImage, WallpaperPackStatus, WallpaperProgress};
@@ -342,6 +344,12 @@ pub enum FontTarget {
     Data,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum UpdateMirrorField {
+    Github,
+    Pypi,
+}
+
 pub enum Modal {
     None,
     Confirm(ConfirmDialog),
@@ -354,6 +362,8 @@ pub enum Modal {
     Backend,
     FontPicker(FontTarget),
     EditThemeColor,
+    EditUpdateMirror(UpdateMirrorField),
+    Onboarding,
 }
 
 pub enum UiMessage {
@@ -398,6 +408,16 @@ pub enum UiMessage {
         result: Result<Option<PathBuf>, String>,
     },
     LauncherUpdate(Result<String, String>),
+    ToolUpdateLog {
+        level: &'static str,
+        message: String,
+    },
+    OnboardingBackendLog {
+        level: &'static str,
+        message: String,
+    },
+    OnboardingBackendDone(Result<String, String>),
+    OnboardingDirPicked(Result<Option<PathBuf>, String>),
 }
 
 #[derive(Clone)]
@@ -472,6 +492,13 @@ pub struct LauncherView {
     pub launcher_update: Option<LauncherUpdateInfo>,
     pub tier_busy: Option<String>,
     pub modal: Modal,
+    pub onboarding: OnboardingState,
+    pub onboarding_dismissed: bool,
+    pub onboarding_input: Entity<InputState>,
+    pub backend_install_running: bool,
+    pub backend_install_cancel: Arc<AtomicBool>,
+    pub onboarding_pick_busy: bool,
+    pub setup_cancel: Arc<AtomicBool>,
     pub text_input: Entity<InputState>,
     pub font_search: Entity<InputState>,
     pub slider_brightness: Entity<SliderState>,
@@ -534,10 +561,21 @@ impl LauncherView {
         };
         let status_busy = false;
         let text_input = cx.new(|cx| InputState::new(window, cx));
+        let onboarding_input = cx.new(|cx| InputState::new(window, cx));
         let font_search = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe(&font_search, |_: &mut Self, _, _: &InputEvent, cx| {
             cx.notify();
         })
+        .detach();
+        cx.subscribe(
+            &onboarding_input,
+            |this: &mut Self, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.onboarding.use_picked = false;
+                    cx.notify();
+                }
+            },
+        )
         .detach();
         let slider_brightness = cx.new(|_| {
             SliderState::new()
@@ -567,8 +605,9 @@ impl LauncherView {
                 .step(5.)
                 .default_value(settings.tab_animation_speed as f32)
         });
-        cx.subscribe(&slider_brightness, |this: &mut Self, _, event: &SliderEvent, cx| {
-            match event {
+        cx.subscribe(
+            &slider_brightness,
+            |this: &mut Self, _, event: &SliderEvent, cx| match event {
                 SliderEvent::Change(value) => {
                     this.settings.background_brightness = value.start().round() as u8;
                     cx.notify();
@@ -580,21 +619,25 @@ impl LauncherView {
                     }
                     cx.notify();
                 }
-            }
-        })
+            },
+        )
         .detach();
-        cx.subscribe(&slider_blur, |this: &mut Self, _, event: &SliderEvent, cx| {
-            if let SliderEvent::Release(value) = event {
-                this.settings.background_blur = value.start().round() as u8;
-                if let Err(error) = this.settings.save() {
-                    this.notify_error(error);
+        cx.subscribe(
+            &slider_blur,
+            |this: &mut Self, _, event: &SliderEvent, cx| {
+                if let SliderEvent::Release(value) = event {
+                    this.settings.background_blur = value.start().round() as u8;
+                    if let Err(error) = this.settings.save() {
+                        this.notify_error(error);
+                    }
+                    cx.notify();
                 }
-                cx.notify();
-            }
-        })
+            },
+        )
         .detach();
-        cx.subscribe(&slider_glass, |this: &mut Self, _, event: &SliderEvent, cx| {
-            match event {
+        cx.subscribe(
+            &slider_glass,
+            |this: &mut Self, _, event: &SliderEvent, cx| match event {
                 SliderEvent::Change(value) => {
                     this.settings.glass_opacity = value.start().round() as u8;
                     cx.notify();
@@ -606,11 +649,12 @@ impl LauncherView {
                     }
                     cx.notify();
                 }
-            }
-        })
+            },
+        )
         .detach();
-        cx.subscribe(&slider_speed, |this: &mut Self, _, event: &SliderEvent, cx| {
-            match event {
+        cx.subscribe(
+            &slider_speed,
+            |this: &mut Self, _, event: &SliderEvent, cx| match event {
                 SliderEvent::Change(value) => {
                     this.settings.tab_animation_speed = value.start().round() as u8;
                     cx.notify();
@@ -622,8 +666,8 @@ impl LauncherView {
                     }
                     cx.notify();
                 }
-            }
-        })
+            },
+        )
         .detach();
         let settings_tab = SettingsTab::Appearance;
         sync_fonts(&settings);
@@ -702,6 +746,13 @@ impl LauncherView {
             launcher_update: None,
             tier_busy: None,
             modal: Modal::None,
+            onboarding: OnboardingState::default(),
+            onboarding_dismissed: false,
+            onboarding_input,
+            backend_install_running: false,
+            backend_install_cancel: Arc::new(AtomicBool::new(false)),
+            onboarding_pick_busy: false,
+            setup_cancel: Arc::new(AtomicBool::new(false)),
             text_input,
             font_search,
             slider_brightness,
@@ -738,6 +789,7 @@ impl LauncherView {
         }
         view.refresh_setup(cx);
         view.check_updates(cx);
+        view.maybe_open_onboarding(window, cx);
 
         cx.spawn(async move |this, cx| {
             loop {
@@ -925,7 +977,7 @@ impl LauncherView {
         self.builtin_wallpapers.clone()
     }
 
-    fn rebuild_wallpaper_pool(&mut self, preferred: Option<&str>) {
+    pub(crate) fn rebuild_wallpaper_pool(&mut self, preferred: Option<&str>) {
         if self.settings.wallpaper_source == "custom" && self.custom_images.is_empty() {
             self.settings.wallpaper_source = "official".into();
             self.settings.wallpaper = None;
@@ -1029,7 +1081,12 @@ impl LauncherView {
         cx.notify();
     }
 
-    pub fn open_font_picker(&mut self, target: FontTarget, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_font_picker(
+        &mut self,
+        target: FontTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.system_fonts.is_empty() {
             self.system_fonts = load_system_fonts();
         }
@@ -1117,10 +1174,77 @@ impl LauncherView {
         }
         self.tool_updating = true;
         let tx = self.ui_tx.clone();
+        let log_tx = self.ui_tx.clone();
+        let config = managed::UpdateConfig::from_settings(
+            &self.settings.update_channel,
+            &self.settings.update_github_mirror,
+            &self.settings.update_pypi_mirror,
+        );
+        let managed_backend = managed::is_managed(Path::new(&BackendConfig::default().program));
         thread::spawn(move || {
-            let result = client.update();
+            let result = if managed_backend {
+                let cancel = AtomicBool::new(false);
+                let mut log = |level: &'static str, message: String| {
+                    let _ = log_tx.send(UiMessage::ToolUpdateLog { level, message });
+                };
+                managed::update(&cancel, &config, &mut log)
+                    .map(|version| {
+                        serde_json::json!({
+                            "success": true,
+                            "method": "managed",
+                            "version": version
+                        })
+                    })
+                    .map_err(BackendError::Io)
+            } else {
+                client.update()
+            };
             let _ = tx.send(UiMessage::ToolUpdate(result));
         });
+        cx.notify();
+    }
+
+    pub fn open_update_mirror_editor(
+        &mut self,
+        field: UpdateMirrorField,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let value = match field {
+            UpdateMirrorField::Github => self.settings.update_github_mirror.clone(),
+            UpdateMirrorField::Pypi => self.settings.update_pypi_mirror.clone(),
+        };
+        self.text_input.update(cx, |input, cx| {
+            input.set_value(value, window, cx);
+            input.focus(window, cx);
+        });
+        self.open_modal(Modal::EditUpdateMirror(field), cx);
+    }
+
+    pub fn save_update_mirror(&mut self, field: UpdateMirrorField, cx: &mut Context<Self>) {
+        let raw = self.text_input.read(cx).value().trim().to_string();
+        let normalized = match crate::model::normalize_mirror_url_input(&raw) {
+            Ok(value) => value,
+            Err(error) => {
+                self.notify_error(error);
+                cx.notify();
+                return;
+            }
+        };
+        match field {
+            UpdateMirrorField::Github => self.settings.update_github_mirror = normalized,
+            UpdateMirrorField::Pypi => self.settings.update_pypi_mirror = normalized,
+        }
+        match self.settings.save() {
+            Ok(()) => {
+                self.notify_ok(match field {
+                    UpdateMirrorField::Github => "已保存自定义 GitHub 代理前缀",
+                    UpdateMirrorField::Pypi => "已保存自定义 PyPI 索引",
+                });
+                self.modal = Modal::None;
+            }
+            Err(error) => self.notify_error(error),
+        }
         cx.notify();
     }
 
@@ -1258,6 +1382,7 @@ impl LauncherView {
 
     pub fn cancel_available(&self) -> bool {
         self.wallpaper_busy
+            || self.setup_running
             || (self.backend.is_some()
                 && (self.game_job.is_some()
                     || self.checkout_busy
@@ -1267,6 +1392,10 @@ impl LauncherView {
 
     pub fn request_cancel(&mut self, cx: &mut Context<Self>) {
         if self.cancel_requested {
+            return;
+        }
+        if self.setup_running {
+            self.cancel_setup(cx);
             return;
         }
         if self.wallpaper_busy {
@@ -1361,7 +1490,6 @@ impl LauncherView {
         let _ = self.settings.save();
         self.ensure_current_palette();
     }
-
 
     pub fn set_toast(&mut self, message: impl Into<String>, kind: ToastKind) {
         self.toast_seq += 1;
@@ -1714,7 +1842,6 @@ impl LauncherView {
         cx.notify();
     }
 
-
     pub fn ask_stop_game(&mut self, cx: &mut Context<Self>) {
         if !self.game_running || self.stopping_game {
             return;
@@ -1764,22 +1891,35 @@ impl LauncherView {
             return;
         }
         self.setup_running = true;
-        self.modal = Modal::None;
+        if !matches!(self.modal, Modal::Onboarding) {
+            self.modal = Modal::None;
+        }
+        self.setup_cancel.store(false, Ordering::SeqCst);
         self.last_log = Some("准备安装 Linux 运行环境".into());
         let tx = self.ui_tx.clone();
         let log_tx = self.ui_tx.clone();
         let settings = self.settings.clone();
+        let cancel = self.setup_cancel.clone();
         thread::spawn(move || {
             let mut log = |line: String| {
                 let _ = log_tx.send(UiMessage::RuntimeLog(line));
             };
             let options = SetupOptions {
                 yes: true,
+                cancel: Some(cancel),
                 ..SetupOptions::default()
             };
             let result = runtime::setup_linux(&settings, &path, &options, &mut log);
             let _ = tx.send(UiMessage::SetupDone(result));
         });
+        cx.notify();
+    }
+
+    pub fn cancel_setup(&mut self, cx: &mut Context<Self>) {
+        if !self.setup_running || self.setup_cancel.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.push_log("runtime", "info", "正在取消安装 Linux 运行环境…");
         cx.notify();
     }
 
@@ -1994,10 +2134,22 @@ impl LauncherView {
         self.settings = AppSettings::default();
         self.settings.game_dir = game_dir;
         let defaults = [
-            (self.slider_brightness.clone(), self.settings.background_brightness as f32),
-            (self.slider_blur.clone(), self.settings.background_blur as f32),
-            (self.slider_glass.clone(), self.settings.glass_opacity as f32),
-            (self.slider_speed.clone(), self.settings.tab_animation_speed as f32),
+            (
+                self.slider_brightness.clone(),
+                self.settings.background_brightness as f32,
+            ),
+            (
+                self.slider_blur.clone(),
+                self.settings.background_blur as f32,
+            ),
+            (
+                self.slider_glass.clone(),
+                self.settings.glass_opacity as f32,
+            ),
+            (
+                self.slider_speed.clone(),
+                self.settings.tab_animation_speed as f32,
+            ),
         ];
         for (state, value) in defaults {
             state.update(cx, |state, cx| {
@@ -2244,7 +2396,6 @@ impl LauncherView {
         });
         cx.notify();
     }
-
 
     pub fn reconnect_backend(&mut self, cx: &mut Context<Self>) {
         self.backend = None;
@@ -2545,6 +2696,7 @@ impl LauncherView {
             },
             UiMessage::SetupDone(result) => {
                 self.setup_running = false;
+                self.setup_cancel.store(false, Ordering::SeqCst);
                 self.clear_progress();
                 match result {
                     Ok(outcome) => {
@@ -2560,6 +2712,10 @@ impl LauncherView {
                             ));
                         }
                         self.notify_ok("Linux 运行环境安装完成");
+                    }
+                    Err(error) if error == "已取消" => {
+                        self.last_log = Some("已取消安装 Linux 运行环境".into());
+                        self.push_log("runtime", "warning", "已取消安装 Linux 运行环境");
                     }
                     Err(error) => {
                         self.last_log = Some(error.clone());
@@ -2783,6 +2939,10 @@ impl LauncherView {
                 self.refresh_resources(cx);
                 self.check_updates(cx);
             }
+            UiMessage::ToolUpdateLog { level, message } => {
+                self.push_log("ww-manager", level, message);
+                cx.notify();
+            }
             UiMessage::ToolUpdate(result) => {
                 self.tool_updating = false;
                 match result {
@@ -2874,6 +3034,48 @@ impl LauncherView {
                         ));
                     }
                 }
+            }
+            UiMessage::OnboardingBackendLog { level, message } => {
+                self.onboarding.note = message.clone();
+                self.push_log("backend-install", level, message);
+                cx.notify();
+            }
+            UiMessage::OnboardingBackendDone(result) => {
+                self.backend_install_running = false;
+                self.backend_install_cancel.store(false, Ordering::SeqCst);
+                match result {
+                    Ok(version) => {
+                        self.onboarding.error = None;
+                        self.onboarding.note = format!("ww-manager 已安装：{version}");
+                        self.reconnect_backend(cx);
+                    }
+                    Err(error) if error == "已取消" => {
+                        self.onboarding.error = None;
+                        self.onboarding.note = "已取消安装 ww-manager".into();
+                    }
+                    Err(error) => {
+                        self.onboarding.note = "安装 ww-manager 失败".into();
+                        self.onboarding.error = Some(error.clone());
+                        self.notify_error(error);
+                    }
+                }
+                cx.notify();
+            }
+            UiMessage::OnboardingDirPicked(result) => {
+                self.onboarding_pick_busy = false;
+                match result {
+                    Ok(Some(path)) => {
+                        self.onboarding.picked_dir = Some(path.to_string_lossy().into_owned());
+                        self.onboarding.use_picked = true;
+                        self.onboarding.error = None;
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        self.onboarding.error =
+                            Some(format!("无法打开目录选择器：{error}，可改用手动输入路径"));
+                    }
+                }
+                cx.notify();
             }
             UiMessage::LauncherUpdate(result) => {
                 self.launcher_update_busy = false;
@@ -3119,14 +3321,10 @@ mod asset_tests {
         fs::create_dir_all(exe.parent().unwrap()).unwrap();
         fs::create_dir_all(installed.join("wallpapers")).unwrap();
         fs::write(installed.join("wallpapers/night.png"), b"png").unwrap();
-        assert_eq!(
-            asset_root_for_exe(&exe, &manifest_asset_root()),
-            installed
-        );
+        assert_eq!(asset_root_for_exe(&exe, &manifest_asset_root()), installed);
         fs::remove_dir_all(&dir).unwrap();
     }
 }
-
 
 fn shuffle(order: &mut [usize]) {
     let mut seed = std::time::SystemTime::now()

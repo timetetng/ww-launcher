@@ -1,7 +1,5 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    ClickEvent, FontWeight, Hsla, div, px, rgba,
-};
+use gpui_kit::{ClickEvent, FontWeight, Hsla, div, px, rgba};
 
 use crate::app::LauncherView;
 use crate::components::{
