@@ -399,10 +399,8 @@ impl LauncherView {
                             .is_some_and(|default| default == raw)
                     {
                         if let Err(error) = fs::create_dir_all(&raw) {
-                            self.onboarding.error = Some(format!(
-                                "无法创建默认游戏目录 {}：{error}",
-                                raw.display()
-                            ));
+                            self.onboarding.error =
+                                Some(format!("无法创建默认游戏目录 {}：{error}", raw.display()));
                             cx.notify();
                             return;
                         }
@@ -1300,6 +1298,13 @@ impl LauncherView {
                 total: (progress.total_bytes > 0).then_some(progress.total_bytes as f64),
                 speed: None,
                 seq: 0,
+                file: if progress.file.is_empty() {
+                    None
+                } else {
+                    Some(progress.file.clone())
+                },
+                action: None,
+                downloading: None,
             });
 
         let official: Vec<(String, String, PathBuf)> =

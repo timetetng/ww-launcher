@@ -26,10 +26,7 @@ fn button_hover(kind: ButtonKind, t: Palette) -> (Hsla, Hsla) {
         ),
         ButtonKind::Outline => (t.row_hover, t.accent.opacity(0.6)),
         ButtonKind::Text => (t.row_hover, t.accent.opacity(0.4)),
-        ButtonKind::Danger => (
-            t.error_container.blend(t.error.opacity(0.22)),
-            t.error,
-        ),
+        ButtonKind::Danger => (t.error_container.blend(t.error.opacity(0.22)), t.error),
     }
 }
 
@@ -203,10 +200,7 @@ pub fn icon_text_button(
         ButtonKind::Filled => (t.accent, t.accent),
         ButtonKind::Tonal => (t.primary_container, t.primary_container),
         ButtonKind::Outline => (Hsla::from(rgba(0x00000000)), t.border),
-        ButtonKind::Text => (
-            Hsla::from(rgba(0x00000000)),
-            Hsla::from(rgba(0x00000000)),
-        ),
+        ButtonKind::Text => (Hsla::from(rgba(0x00000000)), Hsla::from(rgba(0x00000000))),
         ButtonKind::Danger => (t.error_container, t.error),
     };
     let (hover_bg, hover_border) = button_hover(button_kind, t);
@@ -389,10 +383,7 @@ pub fn progress_bar(
         .map(|progress| progress.label.clone())
         .unwrap_or_else(|| "准备就绪".into());
     let metrics = progress.map(progress_metrics).unwrap_or_default();
-    let bar = match style {
-        ProgressStyle::MaterialLine => material_wave_bar(t, progress, phase, animate, compact),
-        ProgressStyle::WaterFill => clavis_wave_bar(t, progress, phase, animate, compact),
-    };
+    let bar = progress_meter(t, progress, phase, style, animate, compact);
     div()
         .w_full()
         .flex()
@@ -427,6 +418,20 @@ pub fn progress_bar(
                 ),
         )
         .child(bar)
+}
+
+pub fn progress_meter(
+    t: Palette,
+    progress: Option<&ProgressView>,
+    phase: f32,
+    style: ProgressStyle,
+    animate: bool,
+    compact: bool,
+) -> gpui_kit::Div {
+    match style {
+        ProgressStyle::MaterialLine => material_wave_bar(t, progress, phase, animate, compact),
+        ProgressStyle::WaterFill => clavis_wave_bar(t, progress, phase, animate, compact),
+    }
 }
 
 pub fn progress_metrics(progress: &ProgressView) -> String {

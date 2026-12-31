@@ -40,7 +40,7 @@ const HELP: &str = r#"ww-launcher - 鸣潮 · 潮汐驾驶台
   game log [--tail N]
   game download [--server cn|bilibili|global] [--tier sd|hd|uhd] [--force]
   game sync [--new] [--recheck]
-  game update [--check] [--yes]        检查并按状态执行增量更新
+  game update [--check] [--yes]        检查并按状态执行游戏更新
 
 运行环境：
   runtime status
@@ -1436,6 +1436,8 @@ fn execute_game(global: &Global, command: GameCmd, io: &CliIo<'_>) -> Result<Val
                 "latest_version": update.game_latest_version,
                 "package_cached": update.game_update_cached,
                 "predownload_enabled": update.game_update_predownload,
+                "release_kind": update.game_update_release_kind,
+                "apply_policy": update.game_update_apply_policy,
                 "maintenance_end_unix": update.maintenance_end,
                 "status": match decision {
                     ops::GameUpdateDecision::NotAvailable => "up_to_date",

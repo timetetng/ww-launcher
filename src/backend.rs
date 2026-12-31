@@ -71,6 +71,9 @@ pub enum BackendEvent {
         total: Option<f64>,
         speed: Option<f64>,
         state: String,
+        file: Option<String>,
+        action: Option<String>,
+        downloading: Option<bool>,
     },
     Disconnected {
         message: String,
@@ -734,6 +737,17 @@ fn parse_event(value: &Value) -> Result<BackendEvent, String> {
                 .and_then(Value::as_str)
                 .unwrap_or("updated")
                 .to_string(),
+            file: value
+                .get("file")
+                .and_then(Value::as_str)
+                .filter(|file| !file.is_empty())
+                .map(ToString::to_string),
+            action: value
+                .get("action")
+                .and_then(Value::as_str)
+                .filter(|action| !action.is_empty())
+                .map(ToString::to_string),
+            downloading: value.get("downloading").and_then(Value::as_bool),
         }),
         other => Err(format!("未知事件类型: {other}")),
     }

@@ -132,42 +132,46 @@ impl LauncherView {
                     .flex_row()
                     .flex_wrap()
                     .gap(px(4.))
-                    .children(tabs.into_iter().enumerate().map(
-                        |(index, (tab, label, glyph))| {
-                            let active = self.settings_tab == tab;
-                            div()
-                                .id(("settings-nav", index))
-                                .rounded(px(13.))
-                                .px(px(12.))
-                                .py(px(8.))
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(8.))
-                                .cursor_pointer()
-                                .when(active, |row| row.bg(t.primary_container))
-                                .when(!active, |row| row.hover(move |style| style.bg(t.row_hover)))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.select_settings_tab(tab, cx);
-                                }))
-                                .child(icon(
-                                    glyph,
-                                    15.,
-                                    if active { t.accent } else { t.text_muted },
-                                ))
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(if active {
-                                            t.on_primary_container
-                                        } else {
-                                            t.text
-                                        })
-                                        .child(label),
-                                )
-                        },
-                    )),
+                    .children(
+                        tabs.into_iter()
+                            .enumerate()
+                            .map(|(index, (tab, label, glyph))| {
+                                let active = self.settings_tab == tab;
+                                div()
+                                    .id(("settings-nav", index))
+                                    .rounded(px(13.))
+                                    .px(px(12.))
+                                    .py(px(8.))
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .cursor_pointer()
+                                    .when(active, |row| row.bg(t.primary_container))
+                                    .when(!active, |row| {
+                                        row.hover(move |style| style.bg(t.row_hover))
+                                    })
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        this.select_settings_tab(tab, cx);
+                                    }))
+                                    .child(icon(
+                                        glyph,
+                                        15.,
+                                        if active { t.accent } else { t.text_muted },
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(if active {
+                                                t.on_primary_container
+                                            } else {
+                                                t.text
+                                            })
+                                            .child(label),
+                                    )
+                            }),
+                    ),
             )
             .child(self.render_settings_tab_content(t, cx))
     }
@@ -355,33 +359,36 @@ impl LauncherView {
                 }),
             )
             .child(chart);
-        let handles = handle_points.into_iter().enumerate().map(|(index, (hx, hy))| {
-            div()
-                .id(("bezier-handle", index))
-                .absolute()
-                .left(px(hx - 6.0))
-                .top(px(hy - 6.0))
-                .size(px(12.0))
-                .rounded(px(3.0))
-                .bg(t.input)
-                .border_2()
-                .border_color(t.accent)
-                .cursor_pointer()
-                .hover(move |style| style.bg(t.row_hover).border_color(t.accent_hover))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                        let current = motion::curve_points(
-                            &this.settings.tab_animation_curve,
-                            this.settings.tab_animation_bezier,
-                        );
-                        this.settings.tab_animation_bezier = current;
-                        this.settings.tab_animation_curve = "custom".into();
-                        this.bezier_drag = Some(index);
-                        cx.notify();
-                    }),
-                )
-        });
+        let handles = handle_points
+            .into_iter()
+            .enumerate()
+            .map(|(index, (hx, hy))| {
+                div()
+                    .id(("bezier-handle", index))
+                    .absolute()
+                    .left(px(hx - 6.0))
+                    .top(px(hy - 6.0))
+                    .size(px(12.0))
+                    .rounded(px(3.0))
+                    .bg(t.input)
+                    .border_2()
+                    .border_color(t.accent)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(t.row_hover).border_color(t.accent_hover))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                            let current = motion::curve_points(
+                                &this.settings.tab_animation_curve,
+                                this.settings.tab_animation_bezier,
+                            );
+                            this.settings.tab_animation_bezier = current;
+                            this.settings.tab_animation_curve = "custom".into();
+                            this.bezier_drag = Some(index);
+                            cx.notify();
+                        }),
+                    )
+            });
         let values = format!(
             "{:.2}, {:.2}, {:.2}, {:.2}",
             points[0], points[1], points[2], points[3]

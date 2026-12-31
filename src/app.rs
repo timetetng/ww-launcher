@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
@@ -21,16 +21,17 @@ use ww_launcher::backend::{BackendClient, BackendConfig, BackendError, BackendEv
 use ww_launcher::managed;
 
 use crate::model::{
-    AppSettings, CleanCategory, ConfigSnapshot, LogLookup, RealStatus, ResourceTier, UpdateCheck,
-    friendly_error,
+    APPLY_POLICY_IMMEDIATE, APPLY_POLICY_WAIT, AppSettings, CleanCategory, ConfigSnapshot,
+    LogLookup, RealStatus, ResourceTier, UpdateCheck, friendly_error,
 };
 use crate::motion;
 use crate::onboarding::OnboardingState;
 use crate::runtime::{self, SetupOptions};
 use crate::theme::{
-    Palette, builtin_theme, extract_palette, fallback_palette, palette_from_rgb, palette_from_theme,
-    parse_hex_color,
+    Palette, builtin_theme, extract_palette, fallback_palette, palette_from_rgb,
+    palette_from_theme, parse_hex_color,
 };
+use crate::transfer::{self, DownloadCheckpoint, TransferProgress, UpdatePlan};
 use crate::wallpaper::{self, CustomImage, WallpaperPackStatus, WallpaperProgress};
 
 pub const SANS: &str = "Noto Sans CJK SC";
@@ -218,10 +219,20 @@ pub struct Server {
     pub color: Hsla,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogTone {
+    Default,
+    Command,
+    Success,
+    Warn,
+    Error,
+}
+
 #[derive(Clone)]
 pub struct LogLine {
-    pub source: &'static str,
     pub message: String,
+    pub time: String,
+    pub tone: LogTone,
 }
 
 #[derive(Clone)]
@@ -232,6 +243,9 @@ pub struct ProgressView {
     pub total: Option<f64>,
     pub speed: Option<f64>,
     pub seq: u64,
+    pub file: Option<String>,
+    pub action: Option<String>,
+    pub downloading: Option<bool>,
 }
 
 impl ProgressView {
@@ -243,6 +257,32 @@ impl ProgressView {
             total: None,
             speed: None,
             seq: 0,
+            file: None,
+            action: None,
+            downloading: Some(false),
+        }
+    }
+
+    pub fn determinate(&self) -> bool {
+        self.total.is_some_and(|total| total > 0.0)
+    }
+
+    pub fn percent(&self) -> f64 {
+        match self.total.filter(|total| *total > 0.0) {
+            Some(total) => ((self.completed / total) * 100.0).clamp(0.0, 100.0),
+            None => 0.0,
+        }
+    }
+
+    pub fn is_processing(&self) -> bool {
+        match self.downloading {
+            Some(downloading) => !downloading,
+            None => {
+                matches!(
+                    self.kind.as_deref(),
+                    Some("overall" | "stage_overall" | "stage_group")
+                ) || (self.kind.is_none() && is_processing_label(&self.label))
+            }
         }
     }
 
@@ -399,6 +439,7 @@ pub enum UiMessage {
         action: String,
         result: Result<Value, BackendError>,
     },
+    ResumeDownload(Result<Value, BackendError>),
     ToolUpdate(Result<Value, BackendError>),
     WallpaperProgress(WallpaperProgress),
     WallpaperLog {
@@ -486,8 +527,19 @@ pub struct LauncherView {
     pub stopping_game: bool,
     pub game_launch_started: Option<Instant>,
     pub checkout_busy: bool,
+    pub checkout_target: Option<String>,
     pub game_job: Option<String>,
+    pub game_job_kind: Option<&'static str>,
     pub incremental_busy: Option<String>,
+    pub resume_busy: bool,
+    pub pending_download: Option<DownloadCheckpoint>,
+    pub resume_prompt_open: bool,
+    pub last_checkpoint_save: Option<Instant>,
+    pub update_plan: UpdatePlan,
+    pub plan_identity: String,
+    pub plan_auto_apply_attempted: bool,
+    pub plan_dismissed: bool,
+    pub last_plan_check: Option<Instant>,
     pub tool_updating: bool,
     pub update_check: Option<UpdateCheck>,
     pub update_check_busy: bool,
@@ -515,6 +567,9 @@ pub struct LauncherView {
     pub logs: VecDeque<LogLine>,
     pub activity_error: bool,
     pub activity_visible_until: Option<Instant>,
+    pub activity_leaving_until: Option<Instant>,
+    pub activity_hidden: bool,
+    pub activity_anim_seq: u64,
     pub cancel_requested: bool,
     pub progress: Option<ProgressView>,
     pub progress_tasks: HashMap<u64, ProgressView>,
@@ -551,6 +606,8 @@ impl LauncherView {
             })
             .collect();
         let settings = AppSettings::load();
+        let pending_download = transfer::load_pending();
+        let resume_prompt_open = pending_download.is_some();
         let initial_key = settings.wallpaper.clone();
         let wallpaper_pack = wallpaper::status();
         let custom_images = wallpaper::collect_custom_images(
@@ -745,8 +802,19 @@ impl LauncherView {
             stopping_game: false,
             game_launch_started: None,
             checkout_busy: false,
+            checkout_target: None,
             game_job: None,
+            game_job_kind: None,
             incremental_busy: None,
+            resume_busy: false,
+            pending_download,
+            resume_prompt_open,
+            last_checkpoint_save: None,
+            update_plan: UpdatePlan::default(),
+            plan_identity: String::new(),
+            plan_auto_apply_attempted: false,
+            plan_dismissed: false,
+            last_plan_check: None,
             tool_updating: false,
             update_check: None,
             update_check_busy: false,
@@ -774,6 +842,9 @@ impl LauncherView {
             logs: VecDeque::new(),
             activity_error: false,
             activity_visible_until: None,
+            activity_leaving_until: None,
+            activity_hidden: false,
+            activity_anim_seq: 0,
             cancel_requested: false,
             progress: None,
             progress_tasks: HashMap::new(),
@@ -825,6 +896,38 @@ impl LauncherView {
                             this.check_updates(cx);
                         }
                     }
+                    if this
+                        .last_plan_check
+                        .is_none_or(|last| last.elapsed() >= Duration::from_secs(1))
+                    {
+                        this.last_plan_check = Some(Instant::now());
+                        if this.refresh_update_plan_state() {
+                            dirty = true;
+                        }
+                    }
+                    if this.update_plan.available
+                        && this.update_plan.ready
+                        && !this.plan_is_predownload()
+                        && !this.plan_auto_apply_attempted
+                        && this.backend.is_some()
+                        && this.status.is_some()
+                        && this.pending_download.is_none()
+                        && !this.game_running
+                        && !this.launching
+                        && !this.stopping_game
+                        && !this.setup_running
+                        && !this.wallpaper_busy
+                        && !this.clean_busy
+                        && !this.checkout_busy
+                        && !this.resume_busy
+                        && this.tier_busy.is_none()
+                        && this.game_job.is_none()
+                        && this.incremental_busy.is_none()
+                    {
+                        this.plan_auto_apply_attempted = true;
+                        this.install_ready_plan(cx);
+                        dirty = true;
+                    }
                     if let Some(toast) = &this.toast
                         && Instant::now() >= toast.expires
                     {
@@ -833,19 +936,36 @@ impl LauncherView {
                     }
                     if !this.logs.is_empty() {
                         if this.activity_engaged() {
-                            if this.activity_visible_until.take().is_some() {
+                            if this.activity_visible_until.take().is_some()
+                                || this.activity_leaving_until.take().is_some()
+                            {
                                 dirty = true;
                             }
                         } else if this.activity_error {
                             this.activity_visible_until = None;
+                            this.activity_leaving_until = None;
                         } else {
-                            let deadline = *this.activity_visible_until.get_or_insert_with(|| {
-                                Instant::now() + ACTIVITY_LINGER
-                            });
+                            let deadline = *this
+                                .activity_visible_until
+                                .get_or_insert_with(|| Instant::now() + ACTIVITY_LINGER);
                             if Instant::now() >= deadline {
-                                this.logs.clear();
-                                this.activity_visible_until = None;
-                                dirty = true;
+                                let leave = if let Some(leave) = this.activity_leaving_until {
+                                    leave
+                                } else {
+                                    let leave = Instant::now() + Duration::from_millis(360);
+                                    this.activity_leaving_until = Some(leave);
+                                    this.activity_anim_seq = this.activity_anim_seq.wrapping_add(1);
+                                    dirty = true;
+                                    leave
+                                };
+                                if Instant::now() >= leave {
+                                    this.logs.clear();
+                                    this.activity_visible_until = None;
+                                    this.activity_leaving_until = None;
+                                    this.activity_hidden = true;
+                                    this.activity_anim_seq = this.activity_anim_seq.wrapping_add(1);
+                                    dirty = true;
+                                }
                             }
                         }
                     }
@@ -1403,6 +1523,7 @@ impl LauncherView {
             || self.stopping_game
             || self.tool_updating
             || self.log_busy
+            || self.resume_busy
             || self.progress.is_some()
     }
 
@@ -1410,23 +1531,45 @@ impl LauncherView {
         self.logs.clear();
         self.activity_error = false;
         self.activity_visible_until = None;
+        self.activity_leaving_until = None;
+        self.activity_hidden = true;
+        self.activity_anim_seq = self.activity_anim_seq.wrapping_add(1);
         cx.notify();
     }
 
-    pub fn push_log(&mut self, source: &'static str, level: &str, message: impl Into<String>) {
+    pub fn push_log(&mut self, _source: &'static str, level: &str, message: impl Into<String>) {
         let message = message.into();
         let message = message.trim();
         if message.is_empty() {
             return;
         }
-        self.activity_error = level == "error";
+        let tone = log_tone(level, message);
+        let was_hidden = self.activity_hidden || self.logs.is_empty();
+        if tone == LogTone::Error {
+            self.activity_error = true;
+        } else if tone == LogTone::Success {
+            self.activity_error = false;
+        } else if self.activity_error
+            && self
+                .logs
+                .back()
+                .is_some_and(|log| log.tone == LogTone::Error)
+        {
+            self.activity_error = false;
+        }
         self.activity_visible_until = None;
+        self.activity_leaving_until = None;
+        self.activity_hidden = false;
+        if was_hidden {
+            self.activity_anim_seq = self.activity_anim_seq.wrapping_add(1);
+        }
         self.last_log = Some(message.to_string());
         self.logs.push_back(LogLine {
-            source,
             message: message.to_string(),
+            time: clock_time(),
+            tone,
         });
-        while self.logs.len() > 240 {
+        while self.logs.len() > 24 {
             self.logs.pop_front();
         }
     }
@@ -1434,6 +1577,7 @@ impl LauncherView {
     pub fn cancel_available(&self) -> bool {
         self.wallpaper_busy
             || self.setup_running
+            || self.resume_busy
             || (self.backend.is_some()
                 && (self.game_job.is_some()
                     || self.checkout_busy
@@ -1489,6 +1633,23 @@ impl LauncherView {
     pub fn effective_progress(&self) -> Option<ProgressView> {
         if let Some(progress) = &self.progress {
             return Some(progress.clone());
+        }
+        if self.resume_busy
+            && let Some(pending) = &self.pending_download
+        {
+            let total =
+                (pending.progress.total_bytes > 0).then_some(pending.progress.total_bytes as f64);
+            return Some(ProgressView {
+                kind: None,
+                label: pending.label.clone(),
+                completed: pending.progress.completed_bytes as f64,
+                total,
+                speed: Some(0.0),
+                seq: u64::MAX,
+                file: pending.progress.file.clone(),
+                action: Some(pending.action.clone()),
+                downloading: Some(true),
+            });
         }
         self.setup_running
             .then(|| ProgressView::indeterminate("安装 Linux 运行环境"))
@@ -1665,9 +1826,344 @@ impl LauncherView {
             if self.setup_running {
                 return "正在安装 Linux 运行环境".into();
             }
-            return "下载进度".into();
+            return if self
+                .update_check
+                .as_ref()
+                .is_some_and(|check| check.game_update_release_kind == "patch")
+            {
+                "版本补丁下载".into()
+            } else {
+                "下载更新".into()
+            };
         }
         progress.label.clone()
+    }
+
+    pub fn cancel_action_label(&self, progress: &ProgressView) -> &'static str {
+        match progress.action.as_deref() {
+            Some("resource-tier" | "checkout" | "resource") => "取消切换",
+            Some("incremental-apply" | "apply") => "取消应用",
+            _ if self.checkout_busy || self.tier_busy.is_some() => "取消切换",
+            _ if self.incremental_busy.as_deref() == Some("apply") => "取消应用",
+            _ => "取消下载",
+        }
+    }
+
+    pub fn plan_is_predownload(&self) -> bool {
+        if !self.update_plan.available || !self.update_plan.ready {
+            return false;
+        }
+        if let Some(check) = &self.update_check
+            && check.game_update_available
+            && check.game_latest_version.as_deref()
+                == Some(self.update_plan.target_version.as_str())
+        {
+            return match check.game_update_apply_policy.as_str() {
+                APPLY_POLICY_WAIT => true,
+                APPLY_POLICY_IMMEDIATE => false,
+                "" => self.update_plan.predownload && check.game_update_predownload,
+                _ => false,
+            };
+        }
+        if !self.update_plan.predownload {
+            return self.update_plan.apply_policy == APPLY_POLICY_WAIT;
+        }
+        if !self.update_plan.apply_policy.is_empty() {
+            return self.update_plan.apply_policy == APPLY_POLICY_WAIT;
+        }
+        true
+    }
+
+    pub fn refresh_update_plan_state(&mut self) -> bool {
+        let plan = self
+            .effective_path()
+            .map(|path| transfer::read_update_plan(&path))
+            .unwrap_or_default();
+        let identity = if plan.available {
+            format!(
+                "{}|{}|{}|{}|{}|{}",
+                plan.server,
+                plan.tier,
+                plan.target_version,
+                plan.predownload,
+                plan.release_kind,
+                plan.apply_policy
+            )
+        } else {
+            String::new()
+        };
+        let mut dirty = false;
+        if identity != self.plan_identity {
+            self.plan_identity = identity;
+            self.plan_dismissed = false;
+            self.plan_auto_apply_attempted = false;
+            dirty = true;
+        }
+        if plan != self.update_plan {
+            self.update_plan = plan;
+            dirty = true;
+        }
+        dirty
+    }
+
+    fn active_resume_spec(&self) -> Option<(String, String, Option<String>, Option<String>, bool)> {
+        if self.resume_busy
+            && let Some(pending) = &self.pending_download
+        {
+            return Some((
+                pending.action.clone(),
+                pending.label.clone(),
+                pending.target.clone(),
+                pending.cache_mode.clone(),
+                pending.force_verify,
+            ));
+        }
+        if let Some(action) = self.incremental_busy.as_deref()
+            && matches!(action, "download" | "update")
+        {
+            return Some((
+                "incremental-download".into(),
+                "下载更新".into(),
+                None,
+                None,
+                false,
+            ));
+        }
+        if self.checkout_busy {
+            let target = self.checkout_target.clone();
+            let label = target
+                .as_deref()
+                .and_then(|key| {
+                    self.servers
+                        .iter()
+                        .find(|server| server.key == key)
+                        .map(|server| format!("切换到{}", server.name))
+                })
+                .unwrap_or_else(|| "服务器切换".into());
+            return Some(("checkout".into(), label, target, None, false));
+        }
+        if self.game_job_kind == Some("sync") {
+            return Some((
+                "sync".into(),
+                "校验修复与文件下载".into(),
+                None,
+                None,
+                false,
+            ));
+        }
+        None
+    }
+
+    fn update_checkpoint_from_progress(&mut self, progress: &ProgressView) {
+        let Some((action, label, target, cache_mode, force_verify)) = self.active_resume_spec()
+        else {
+            return;
+        };
+        if matches!(
+            progress.kind.as_deref(),
+            Some("overall" | "stage_overall" | "stage_group")
+        ) {
+            if self.incremental_busy.as_deref() == Some("update") {
+                self.clear_pending_if_action("incremental-download");
+            }
+            return;
+        }
+        if progress.is_processing() {
+            return;
+        }
+        let has_transfer = progress.completed > 0.0
+            || progress.total.unwrap_or(0.0) > 0.0
+            || progress.speed.unwrap_or(0.0) > 0.0
+            || progress.file.is_some();
+        if !has_transfer {
+            return;
+        }
+        let now = Instant::now();
+        if self
+            .last_checkpoint_save
+            .is_some_and(|last| now.duration_since(last) < Duration::from_millis(650))
+        {
+            return;
+        }
+        self.last_checkpoint_save = Some(now);
+        let total_bytes = progress.total.unwrap_or(0.0).max(0.0).round() as u64;
+        let completed_bytes = progress.completed.max(0.0).round() as u64;
+        let completed_bytes = completed_bytes.min(total_bytes.max(completed_bytes));
+        let percent = if total_bytes > 0 {
+            (completed_bytes as f64 / total_bytes as f64 * 100.0).clamp(0.0, 100.0)
+        } else {
+            0.0
+        };
+        let downloading = !progress.is_processing();
+        let speed_bps = if downloading {
+            progress.speed.unwrap_or(0.0).max(0.0)
+        } else {
+            0.0
+        };
+        let eta_seconds = if speed_bps > 1.0 && total_bytes > completed_bytes {
+            Some((total_bytes - completed_bytes) as f64 / speed_bps)
+        } else {
+            None
+        };
+        let now_ms = transfer::now_ms();
+        let checkpoint = DownloadCheckpoint {
+            schema: 1,
+            action,
+            label: label.clone(),
+            target,
+            cache_mode,
+            force_verify,
+            paused: false,
+            progress: TransferProgress {
+                action: String::new(),
+                label,
+                completed_bytes,
+                total_bytes,
+                speed_bps,
+                percent,
+                eta_seconds,
+                file: progress.file.clone(),
+                downloading,
+                indeterminate: total_bytes == 0,
+                updated_at_ms: now_ms,
+            },
+            saved_at_ms: now_ms,
+        };
+        let mut checkpoint = checkpoint;
+        checkpoint.progress.action = checkpoint.action.clone();
+        if transfer::save_pending(&checkpoint).is_ok() {
+            self.pending_download = Some(checkpoint);
+        }
+    }
+
+    fn clear_pending_download(&mut self) {
+        self.pending_download = None;
+        self.resume_prompt_open = false;
+        let _ = transfer::discard_pending();
+    }
+
+    fn clear_pending_if_action(&mut self, action: &str) {
+        if self
+            .pending_download
+            .as_ref()
+            .is_some_and(|pending| pending.action == action)
+        {
+            self.clear_pending_download();
+        }
+    }
+
+    fn reload_pending_download(&mut self) {
+        self.pending_download = transfer::load_pending();
+        self.resume_prompt_open = self.pending_download.is_some();
+    }
+
+    pub fn resume_later(&mut self, cx: &mut Context<Self>) {
+        self.resume_prompt_open = false;
+        cx.notify();
+    }
+
+    pub fn discard_pending_download(&mut self, cx: &mut Context<Self>) {
+        if self.resume_busy {
+            return;
+        }
+        match transfer::discard_pending() {
+            Ok(()) => {
+                self.pending_download = None;
+                self.resume_prompt_open = false;
+                self.notify_ok("已丢弃上次保存的下载进度");
+            }
+            Err(error) => self.notify_error(error),
+        }
+        cx.notify();
+    }
+
+    pub fn resume_pending_download(&mut self, cx: &mut Context<Self>) {
+        if self.resume_busy {
+            return;
+        }
+        let Some(client) = self.backend.clone() else {
+            self.notify_error("ww-manager 后端未连接");
+            cx.notify();
+            return;
+        };
+        let Some(path) = self.path_required() else {
+            cx.notify();
+            return;
+        };
+        let Some(pending) = self.pending_download.clone() else {
+            return;
+        };
+        self.resume_busy = true;
+        self.resume_prompt_open = false;
+        self.cancel_requested = false;
+        self.last_checkpoint_save = None;
+        self.push_log("download", "info", "正在继续上次未完成的下载…");
+        let tx = self.ui_tx.clone();
+        thread::spawn(move || {
+            let result = match pending.action.as_str() {
+                "incremental-download" => client.incremental(&path, "download", false, None, false),
+                "checkout" => match pending.target.as_deref() {
+                    Some(target) => client.checkout(
+                        &path,
+                        target,
+                        pending.force_verify,
+                        false,
+                        pending.cache_mode.as_deref(),
+                    ),
+                    None => Err(BackendError::Protocol(
+                        "已保存的下载进度缺少目标服务器".into(),
+                    )),
+                },
+                "sync" => client.sync(&path, false, false, true),
+                _ => Err(BackendError::Protocol(
+                    "已保存的下载类型不受支持，无法继续".into(),
+                )),
+            };
+            let _ = tx.send(UiMessage::ResumeDownload(result));
+        });
+        cx.notify();
+    }
+
+    pub fn install_ready_plan(&mut self, cx: &mut Context<Self>) {
+        if self.incremental_busy.is_some() || self.game_job.is_some() {
+            return;
+        }
+        if self.game_running || self.launching || self.stopping_game {
+            self.notify_error("请先关闭游戏，再安装更新");
+            cx.notify();
+            return;
+        }
+        if !self.update_plan.available || !self.update_plan.ready {
+            return;
+        }
+        let Some(client) = self.backend.clone() else {
+            self.notify_error("ww-manager 后端未连接");
+            cx.notify();
+            return;
+        };
+        let Some(path) = self.path_required() else {
+            cx.notify();
+            return;
+        };
+        self.incremental_busy = Some("apply".into());
+        self.cancel_requested = false;
+        self.last_checkpoint_save = None;
+        self.push_log("download", "info", "正在安装已下载的更新…");
+        let tx = self.ui_tx.clone();
+        thread::spawn(move || {
+            let result = client.incremental(&path, "apply", false, None, true);
+            let _ = tx.send(UiMessage::Incremental {
+                action: "apply".into(),
+                result,
+            });
+        });
+        cx.notify();
+    }
+
+    pub fn plan_later(&mut self, cx: &mut Context<Self>) {
+        self.plan_dismissed = true;
+        self.notify_ok("已稍后安装，更新内容仍保留在本机");
+        cx.notify();
     }
 
     pub fn refresh_status(&mut self, cx: &mut Context<Self>) {
@@ -1734,10 +2230,19 @@ impl LauncherView {
             .unwrap_or_else(|| "新版本".into());
         let apply_now = self.game_update_should_apply();
         let hint = if check.game_update_cached {
-            if apply_now {
-                "已合并，点击应用"
-            } else {
+            if !apply_now {
                 "已合并，待维护结束"
+            } else if self.update_plan.available
+                && self.update_plan.ready
+                && !self.plan_is_predownload()
+            {
+                if self.plan_auto_apply_attempted {
+                    "已下载，点击重试应用"
+                } else {
+                    "更新已下载，准备应用"
+                }
+            } else {
+                "已合并，点击应用"
             }
         } else if apply_now {
             "点击下载并更新"
@@ -1774,6 +2279,7 @@ impl LauncherView {
             crate::ops::GameUpdateDecision::Run(plan) => plan,
         };
         self.incremental_busy = Some(plan.action().to_string());
+        self.last_checkpoint_save = None;
         let tx = self.ui_tx.clone();
         thread::spawn(move || {
             let (action, result) = crate::ops::execute_game_update(&client, &path, plan);
@@ -1917,6 +2423,11 @@ impl LauncherView {
         }
         if self.game_running {
             self.ask_stop_game(cx);
+            return;
+        }
+        if self.incremental_busy.as_deref() == Some("apply") {
+            self.notify_ok("正在应用更新，请稍候");
+            cx.notify();
             return;
         }
         let Some(path) = self.path_required() else {
@@ -2418,6 +2929,7 @@ impl LauncherView {
         };
         self.start_game_job(
             label.to_string(),
+            "sync",
             move |client, path| client.sync(&path, false, new_version, recheck),
             cx,
         );
@@ -2426,6 +2938,7 @@ impl LauncherView {
     fn start_game_job(
         &mut self,
         label: String,
+        kind: &'static str,
         job: impl FnOnce(BackendClient, PathBuf) -> Result<Value, BackendError> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -2442,6 +2955,8 @@ impl LauncherView {
             return;
         }
         self.game_job = Some(label.clone());
+        self.game_job_kind = Some(kind);
+        self.last_checkpoint_save = None;
         let tx = self.ui_tx.clone();
         thread::spawn(move || {
             let result = job(client, path);
@@ -2562,6 +3077,8 @@ impl LauncherView {
                 }
                 self.modal = Modal::None;
                 self.checkout_busy = true;
+                self.checkout_target = Some(server.clone());
+                self.last_checkpoint_save = None;
                 let tx = self.ui_tx.clone();
                 thread::spawn(move || {
                     let result = client.checkout(&path, &server, false, false, None);
@@ -2573,6 +3090,7 @@ impl LauncherView {
                 self.modal = Modal::None;
                 self.start_game_job(
                     format!("正在下载 {server} · {tier} 游戏文件"),
+                    "download",
                     move |client, path| client.download(&path, &server, &tier, false),
                     cx,
                 );
@@ -2943,33 +3461,72 @@ impl LauncherView {
             }
             UiMessage::Checkout(result) => {
                 self.checkout_busy = false;
+                self.checkout_target = None;
                 self.cancel_requested = false;
+                self.last_checkpoint_save = None;
                 self.clear_progress();
                 match result {
-                    Ok(_) => self.notify_ok("服务器切换操作完成"),
-                    Err(error) => self.notify_error_from(&error),
+                    Ok(_) => {
+                        self.clear_pending_if_action("checkout");
+                        self.push_log("launcher", "success", "服务器切换操作完成");
+                        self.notify_ok("服务器切换操作完成");
+                    }
+                    Err(error) => {
+                        self.reload_pending_download();
+                        self.push_log(
+                            "ww-manager",
+                            "error",
+                            format!("服务器切换失败：{}", friendly_error(&error)),
+                        );
+                        self.notify_error_from(&error);
+                    }
                 }
                 self.refresh_status(cx);
+                self.refresh_update_plan_state();
             }
             UiMessage::GameJob { label, result } => {
                 self.game_job = None;
+                let kind = self.game_job_kind.take();
                 self.cancel_requested = false;
+                self.last_checkpoint_save = None;
                 self.clear_progress();
                 match result {
-                    Ok(_) => self.notify_ok(format!("{label}完成")),
-                    Err(error) => self.notify_error_from(&error),
+                    Ok(_) => {
+                        if kind == Some("sync") {
+                            self.clear_pending_if_action("sync");
+                        }
+                        self.push_log("launcher", "success", format!("{label}完成"));
+                        self.notify_ok(format!("{label}完成"));
+                    }
+                    Err(error) => {
+                        if kind == Some("sync") {
+                            self.reload_pending_download();
+                        }
+                        self.push_log(
+                            "ww-manager",
+                            "error",
+                            format!("{label}失败：{}", friendly_error(&error)),
+                        );
+                        self.notify_error_from(&error);
+                    }
                 }
                 self.refresh_status(cx);
                 self.refresh_setup(cx);
                 self.refresh_resources(cx);
+                self.refresh_update_plan_state();
             }
             UiMessage::Incremental { action, result } => {
                 self.incremental_busy = None;
                 self.cancel_requested = false;
+                self.last_checkpoint_save = None;
                 self.clear_progress();
                 let applied = action == "apply" || action == "update";
+                let resumable = action == "download" || action == "update";
                 match result {
                     Ok(_) => {
+                        if resumable {
+                            self.clear_pending_if_action("incremental-download");
+                        }
                         if let Some(check) = self.update_check.as_mut() {
                             if applied {
                                 check.game_update_available = false;
@@ -2978,19 +3535,84 @@ impl LauncherView {
                                 check.game_update_cached = true;
                             }
                         }
-                        self.notify_ok(if action == "update" {
+                        let release_kind = self
+                            .update_check
+                            .as_ref()
+                            .map(|check| check.game_update_release_kind.as_str())
+                            .unwrap_or_default();
+                        let predownload = self.update_check.as_ref().is_some_and(|check| {
+                            check.game_update_predownload
+                                && check.game_update_release_kind != "patch"
+                        });
+                        let message = if action == "update" {
                             "游戏更新完成".to_string()
                         } else if applied {
-                            "增量更新已应用".to_string()
+                            "更新已应用".to_string()
+                        } else if release_kind == "patch" {
+                            "版本补丁下载完成".to_string()
+                        } else if predownload {
+                            "更新预下载完成".to_string()
                         } else {
-                            "增量更新包预下载完成".to_string()
-                        });
+                            "更新下载完成".to_string()
+                        };
+                        self.push_log("ww-manager", "success", message.clone());
+                        self.notify_ok(message);
                     }
-                    Err(error) => self.notify_error_from(&error),
+                    Err(error) => {
+                        let download_complete =
+                            self.pending_download.as_ref().is_some_and(|pending| {
+                                pending.progress.total_bytes > 0
+                                    && pending.progress.completed_bytes
+                                        >= pending.progress.total_bytes
+                            });
+                        if action == "update" && download_complete {
+                            self.clear_pending_if_action("incremental-download");
+                        } else if resumable {
+                            self.reload_pending_download();
+                        }
+                        let label = if applied {
+                            "应用更新失败"
+                        } else {
+                            "下载更新失败"
+                        };
+                        self.push_log(
+                            "ww-manager",
+                            "error",
+                            format!("{label}：{}", friendly_error(&error)),
+                        );
+                        self.notify_error_from(&error);
+                    }
                 }
                 self.refresh_status(cx);
                 self.refresh_resources(cx);
                 self.check_updates(cx);
+                self.refresh_update_plan_state();
+            }
+            UiMessage::ResumeDownload(result) => {
+                self.resume_busy = false;
+                self.cancel_requested = false;
+                self.last_checkpoint_save = None;
+                self.clear_progress();
+                match result {
+                    Ok(_) => {
+                        self.clear_pending_download();
+                        self.push_log("launcher", "success", "上次未完成的下载已完成");
+                        self.notify_ok("上次未完成的下载已完成");
+                    }
+                    Err(error) => {
+                        self.reload_pending_download();
+                        self.push_log(
+                            "ww-manager",
+                            "error",
+                            format!("继续下载失败：{}", friendly_error(&error)),
+                        );
+                        self.notify_error_from(&error);
+                    }
+                }
+                self.refresh_status(cx);
+                self.refresh_resources(cx);
+                self.check_updates(cx);
+                self.refresh_update_plan_state();
             }
             UiMessage::ToolUpdateLog { level, message } => {
                 self.push_log("ww-manager", level, message);
@@ -3161,6 +3783,9 @@ impl LauncherView {
                 total,
                 speed,
                 state,
+                file,
+                action,
+                downloading,
                 ..
             } => {
                 let detail = !matches!(
@@ -3183,6 +3808,9 @@ impl LauncherView {
                         total,
                         speed,
                         seq: self.progress_seq,
+                        file,
+                        action,
+                        downloading,
                     };
                     if view.is_overall() {
                         self.progress_seen_overall = true;
@@ -3190,6 +3818,9 @@ impl LauncherView {
                     self.progress_tasks.insert(task_id, view);
                 }
                 self.progress = self.pick_progress();
+                if let Some(progress) = self.progress.clone() {
+                    self.update_checkpoint_from_progress(&progress);
+                }
             }
             BackendEvent::Disconnected { message } => {
                 self.backend_error = Some(message.clone());
@@ -3200,8 +3831,11 @@ impl LauncherView {
                 self.setup_busy = false;
                 self.clean_busy = false;
                 self.checkout_busy = false;
+                self.checkout_target = None;
                 self.game_job = None;
+                self.game_job_kind = None;
                 self.incremental_busy = None;
+                self.resume_busy = false;
                 self.tool_updating = false;
                 self.update_check = None;
                 self.update_check_busy = false;
@@ -3223,6 +3857,124 @@ impl LauncherView {
             }
         }
     }
+}
+
+fn local_utc_offset_seconds() -> i64 {
+    static OFFSET: OnceLock<i64> = OnceLock::new();
+    *OFFSET.get_or_init(|| {
+        std::process::Command::new("date")
+            .arg("+%z")
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .and_then(|raw| parse_utc_offset(raw.trim()))
+            .unwrap_or(0)
+    })
+}
+
+fn parse_utc_offset(raw: &str) -> Option<i64> {
+    let bytes = raw.as_bytes();
+    if bytes.len() < 5 {
+        return None;
+    }
+    let sign = match bytes[0] {
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    let hours: i64 = raw.get(1..3)?.parse().ok()?;
+    let minutes: i64 = raw.get(3..5)?.parse().ok()?;
+    if hours > 23 || minutes > 59 {
+        return None;
+    }
+    Some(sign * (hours * 3_600 + minutes * 60))
+}
+
+fn clock_time() -> String {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0);
+    let seconds_of_day = (seconds + local_utc_offset_seconds()).rem_euclid(86_400) as u64;
+    let hours = seconds_of_day / 3_600;
+    let minutes = (seconds_of_day % 3_600) / 60;
+    let secs = seconds_of_day % 60;
+    format!("{hours:02}:{minutes:02}:{secs:02}")
+}
+
+fn is_processing_label(label: &str) -> bool {
+    let label = label.trim();
+    if label.ends_with("...") {
+        return true;
+    }
+    [
+        "校验",
+        "复核",
+        "预检",
+        "修复文件",
+        "迁移",
+        "应用差分",
+        "应用增量包",
+        "探测目标服差异",
+        "预合并补丁",
+    ]
+    .iter()
+    .any(|prefix| label.starts_with(prefix))
+        || [
+            "Verifying",
+            "Re-checking",
+            "Rechecking",
+            "Pre-check",
+            "Pre-checking",
+            "Repair files",
+            "Repairing",
+            "Migrating",
+            "Applying",
+            "Probing",
+            "Processing diff",
+            "Pre-merging",
+        ]
+        .iter()
+        .any(|prefix| label.starts_with(prefix))
+}
+
+fn log_tone(level: &str, message: &str) -> LogTone {
+    let trimmed = message.trim_start();
+    if level.eq_ignore_ascii_case("error")
+        || level.eq_ignore_ascii_case("fatal")
+        || trimmed.starts_with("[错误]")
+        || trimmed.starts_with("[失败]")
+    {
+        return LogTone::Error;
+    }
+    if level.eq_ignore_ascii_case("warning")
+        || level.eq_ignore_ascii_case("warn")
+        || trimmed.starts_with("[提示]")
+    {
+        return LogTone::Warn;
+    }
+    if level.eq_ignore_ascii_case("success")
+        || trimmed.starts_with("[完成]")
+        || trimmed.starts_with("[✓")
+        || trimmed.starts_with("✓")
+    {
+        return LogTone::Success;
+    }
+    if level.eq_ignore_ascii_case("command")
+        || trimmed.starts_with('>')
+        || trimmed.contains("> ww ")
+    {
+        return LogTone::Command;
+    }
+    if trimmed.contains("已完成")
+        || trimmed.contains("已启动")
+        || trimmed.contains("已就绪")
+        || trimmed.contains("已关闭")
+    {
+        return LogTone::Success;
+    }
+    LogTone::Default
 }
 
 fn spawn_status(client: BackendClient, tx: Sender<UiMessage>, path: Option<PathBuf>) {
@@ -3374,6 +4126,48 @@ mod asset_tests {
         fs::write(installed.join("wallpapers/night.png"), b"png").unwrap();
         assert_eq!(asset_root_for_exe(&exe, &manifest_asset_root()), installed);
         fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod processing_label_tests {
+    use super::*;
+
+    fn progress(kind: Option<&str>, label: &str) -> ProgressView {
+        ProgressView {
+            kind: kind.map(ToString::to_string),
+            label: label.to_string(),
+            completed: 0.0,
+            total: None,
+            speed: None,
+            seq: 0,
+            file: None,
+            action: None,
+            downloading: None,
+        }
+    }
+
+    #[test]
+    fn verify_progress_is_processing_in_zh_and_en() {
+        assert!(progress(None, "校验游戏文件...").is_processing());
+        assert!(progress(None, "复核下载文件...").is_processing());
+        assert!(progress(None, "Verifying game files...").is_processing());
+        assert!(progress(None, "Re-checking downloaded files...").is_processing());
+        assert!(progress(None, "Pre-check incremental files...").is_processing());
+        assert!(progress(None, "Verifying local files...").is_processing());
+    }
+
+    #[test]
+    fn download_and_protocol_flags_keep_priority() {
+        assert!(!progress(Some("download_overall"), "Total Download").is_processing());
+        assert!(!progress(None, "Total Download").is_processing());
+        assert!(!progress(None, "fg_common.pak").is_processing());
+        let mut flagged = progress(None, "Verifying game files...");
+        flagged.downloading = Some(true);
+        assert!(!flagged.is_processing());
+        let mut processing = progress(None, "fg_common.pak");
+        processing.downloading = Some(false);
+        assert!(processing.is_processing());
     }
 }
 

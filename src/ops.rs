@@ -4,7 +4,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use ww_launcher::backend::{BackendClient, BackendError};
 
-use crate::model::{AppSettings, CleanCategory, RealStatus, ResourceTier, UpdateCheck};
+use crate::model::{
+    APPLY_POLICY_IMMEDIATE, APPLY_POLICY_WAIT, AppSettings, CleanCategory, RealStatus,
+    ResourceTier, UpdateCheck,
+};
 use crate::wallpaper::{self, CustomImage, WallpaperPackItem, WallpaperPackStatus};
 
 pub fn unix_now() -> f64 {
@@ -30,10 +33,19 @@ pub fn launch_tier(
 }
 
 pub fn game_update_should_apply(check: &UpdateCheck, now: f64) -> bool {
-    if !check.game_update_predownload {
-        return true;
+    if !check.game_update_available {
+        return false;
     }
-    check.maintenance_end.is_some_and(|end| now >= end)
+    match check.game_update_apply_policy.as_str() {
+        APPLY_POLICY_IMMEDIATE => true,
+        APPLY_POLICY_WAIT => false,
+        _ => {
+            if !check.game_update_predownload {
+                return true;
+            }
+            check.maintenance_end.is_some_and(|end| now >= end)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,6 +273,35 @@ mod tests {
         );
         assert_eq!(
             game_update_plan(&update(true, true, true, Some(20.0)), 10.0),
+            GameUpdateDecision::Waiting
+        );
+    }
+
+    #[test]
+    fn backend_apply_policy_overrides_legacy_predownload_guess() {
+        let formal_after_predownload = UpdateCheck {
+            game_update_available: true,
+            game_update_predownload: true,
+            game_update_cached: true,
+            game_update_apply_policy: APPLY_POLICY_IMMEDIATE.into(),
+            ..UpdateCheck::default()
+        };
+        assert!(game_update_should_apply(&formal_after_predownload, 10.0));
+        assert_eq!(
+            game_update_plan(&formal_after_predownload, 10.0),
+            GameUpdateDecision::Run(GameUpdatePlan::Apply)
+        );
+
+        let waiting = UpdateCheck {
+            game_update_available: true,
+            game_update_predownload: false,
+            game_update_cached: true,
+            game_update_apply_policy: APPLY_POLICY_WAIT.into(),
+            ..UpdateCheck::default()
+        };
+        assert!(!game_update_should_apply(&waiting, 10.0));
+        assert_eq!(
+            game_update_plan(&waiting, 10.0),
             GameUpdateDecision::Waiting
         );
     }

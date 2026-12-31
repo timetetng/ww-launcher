@@ -1,8 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt, ClickEvent, ElementId, FontWeight, MouseButton, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, Window, div, img,
-    linear_color_stop, linear_gradient, px,
+    ObjectFit, Window, div, img, linear_color_stop, linear_gradient, px,
 };
 
 use crate::app::{LauncherView, Modal, Page};
@@ -307,9 +306,7 @@ impl LauncherView {
                             .gap(px(7.))
                             .cursor_pointer()
                             .hover(move |style| {
-                                style
-                                    .bg(t.chip_hover)
-                                    .border_color(t.accent.opacity(0.6))
+                                style.bg(t.chip_hover).border_color(t.accent.opacity(0.6))
                             })
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.open_backend_manager(cx);

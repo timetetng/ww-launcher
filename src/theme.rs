@@ -80,10 +80,7 @@ pub struct Palette {
 
 fn color(rgb: [u8; 3], alpha: u8) -> Hsla {
     Hsla::from(rgba(
-        ((rgb[0] as u32) << 24)
-            | ((rgb[1] as u32) << 16)
-            | ((rgb[2] as u32) << 8)
-            | alpha as u32,
+        ((rgb[0] as u32) << 24) | ((rgb[1] as u32) << 16) | ((rgb[2] as u32) << 8) | alpha as u32,
     ))
 }
 
@@ -230,9 +227,7 @@ fn tone_at_luminance(hue: f32, saturation: f32, target: f32) -> [u8; 3] {
     best
 }
 
-fn extract_theme_from_image(
-    image_pixels: &image::RgbImage,
-) -> Result<ThemeColors, &'static str> {
+fn extract_theme_from_image(image_pixels: &image::RgbImage) -> Result<ThemeColors, &'static str> {
     let mut total = 0u64;
     let mut sums = [0u64; 3];
     let mut bins = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 18];

@@ -488,6 +488,13 @@ impl LauncherView {
                             .then_some(progress.total_bytes as f64),
                         speed: None,
                         seq: 0,
+                        file: if progress.file.is_empty() {
+                            None
+                        } else {
+                            Some(progress.file.clone())
+                        },
+                        action: None,
+                        downloading: None,
                     }
                 });
                 let fetch_label = if busy {

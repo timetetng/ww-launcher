@@ -242,7 +242,7 @@ impl LauncherView {
                                             .text_size(px(12.5))
                                             .text_color(t.text_muted)
                                             .child(
-                                                "《鸣潮》Linux 桌面启动器，基于 GPUI 构建、对接 ww-manager 后端，负责三服切换、运行环境安装、资源校验与增量更新。",
+                                                "《鸣潮》Linux 桌面启动器，基于 GPUI 构建、对接 ww-manager 后端，负责三服切换、运行环境安装、资源校验与游戏更新。",
                                             ),
                                     ),
                             ),

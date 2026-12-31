@@ -466,6 +466,9 @@ impl RealStatus {
     }
 }
 
+pub const APPLY_POLICY_IMMEDIATE: &str = "immediate";
+pub const APPLY_POLICY_WAIT: &str = "wait_until_maintenance";
+
 #[derive(Clone, Debug, Default)]
 pub struct UpdateCheck {
     pub tool_version: Option<String>,
@@ -475,6 +478,8 @@ pub struct UpdateCheck {
     pub game_latest_version: Option<String>,
     pub game_update_predownload: bool,
     pub game_update_cached: bool,
+    pub game_update_release_kind: String,
+    pub game_update_apply_policy: String,
     pub maintenance_end: Option<f64>,
 }
 
@@ -511,6 +516,8 @@ impl UpdateCheck {
                 .get("game_update_cached")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            game_update_release_kind: text("game_update_release_kind").unwrap_or_default(),
+            game_update_apply_policy: text("game_update_apply_policy").unwrap_or_default(),
             maintenance_end: number("maintenance_end"),
         })
     }
@@ -796,7 +803,7 @@ pub fn friendly_error(error: &BackendError) -> String {
                 "invalid_params" => "请求参数无效",
                 "not_found" => "未找到目标",
                 "cancelled" => "操作已取消",
-                "incremental_error" => "增量更新失败",
+                "incremental_error" => "更新失败",
                 "verify_failed" => "文件校验发现问题",
                 "internal_error" => "ww-manager 内部错误",
                 _ => "ww-manager 返回错误",
@@ -900,6 +907,23 @@ mod tests {
         assert_eq!(tiers[0].tier, "HD");
         assert!(tiers[0].installed());
         assert_eq!(tiers[1].state_label(), "未完成");
+    }
+
+    #[test]
+    fn parses_backend_update_policy_fields() {
+        let check = UpdateCheck::from_value(&json!({
+            "update_available": false,
+            "game_update_available": true,
+            "game_latest_version": "4.0.1",
+            "game_update_predownload": true,
+            "game_update_cached": true,
+            "game_update_release_kind": "patch",
+            "game_update_apply_policy": "wait_until_maintenance",
+            "maintenance_end": 123.0
+        }))
+        .unwrap();
+        assert_eq!(check.game_update_release_kind, "patch");
+        assert_eq!(check.game_update_apply_policy, "wait_until_maintenance");
     }
 
     #[test]

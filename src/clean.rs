@@ -262,18 +262,16 @@ impl LauncherView {
                                     style.bg(t.row_hover)
                                 }
                             })
-                            .on_click(cx.listener(
-                                move |this, _: &ClickEvent, _, cx| {
-                                    if let Some(index) =
-                                        this.selected_clean.iter().position(|item| item == &key)
-                                    {
-                                        this.selected_clean.remove(index);
-                                    } else {
-                                        this.selected_clean.push(key.clone());
-                                    }
-                                    cx.notify();
-                                },
-                            ))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                if let Some(index) =
+                                    this.selected_clean.iter().position(|item| item == &key)
+                                {
+                                    this.selected_clean.remove(index);
+                                } else {
+                                    this.selected_clean.push(key.clone());
+                                }
+                                cx.notify();
+                            }))
                     })
                     .when(selected, |checkbox| {
                         checkbox.child(icon(AppIcon::Check, 14., t.on_accent))

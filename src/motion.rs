@@ -85,6 +85,16 @@ pub fn page_timeout_ms(speed: u8) -> u64 {
     (1200.0 / speed_factor(speed)).round() as u64
 }
 
+pub fn activity_enter_animation() -> Animation {
+    Animation::new(Duration::from_millis(240))
+        .with_easing(Box::new(|x| bezier_ease([0.22, 1.0, 0.36, 1.0], x)))
+}
+
+pub fn activity_leave_animation() -> Animation {
+    Animation::new(Duration::from_millis(360))
+        .with_easing(Box::new(|x| bezier_ease([0.4, 0.0, 0.2, 1.0], x)))
+}
+
 pub fn enter_alpha(delta: f32) -> f32 {
     delta.clamp(0.0, 1.0)
 }

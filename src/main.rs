@@ -15,6 +15,7 @@ mod render;
 mod runtime;
 mod settings;
 mod theme;
+mod transfer;
 mod wallpaper;
 
 use gpui_kit::*;

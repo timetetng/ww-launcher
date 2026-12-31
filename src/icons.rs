@@ -28,6 +28,10 @@ pub enum AppIcon {
     Warning,
     Download,
     Github,
+    LoaderCircle,
+    Gauge,
+    Timer,
+    History,
 }
 
 impl AppIcon {
@@ -58,6 +62,10 @@ impl AppIcon {
             AppIcon::Warning => include_bytes!("../assets/icons/warning.svg"),
             AppIcon::Download => include_bytes!("../assets/icons/download.svg"),
             AppIcon::Github => include_bytes!("../assets/icons/github.svg"),
+            AppIcon::LoaderCircle => include_bytes!("../assets/icons/loader-circle.svg"),
+            AppIcon::Gauge => include_bytes!("../assets/icons/gauge.svg"),
+            AppIcon::Timer => include_bytes!("../assets/icons/timer.svg"),
+            AppIcon::History => include_bytes!("../assets/icons/history.svg"),
         }
     }
 }
