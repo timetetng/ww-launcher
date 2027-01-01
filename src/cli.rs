@@ -92,12 +92,14 @@ const HELP: &str = r#"ww-launcher - 鸣潮 · 潮汐驾驶台
 
 后端（ww-manager）：
   backend version
+  backend ping                         检查 ww-manager 是否响应
   backend update --yes
   backend install --yes                安装启动器托管的 ww-manager 后端
   backend config list|get <key>|set <key> <value>|unset <key>
   backend doctor                       输出后端与路径诊断信息
 
 诊断与更新：
+  doctor                               汇总环境、工具、路径、运行环境与后端诊断信息
   paths [--open [KEY]]                 输出 config/settings/wallpaper/backend/game/log 路径
   self-update [--check]                检查最新 Release，输出版本与更新地址（不下载）
 
@@ -145,6 +147,7 @@ enum Command {
     Config(ConfigCmd),
     Wallpaper(WallpaperCmd),
     Backend(BackendCmd),
+    Doctor,
     Paths { open: bool, target: Option<String> },
     SelfUpdate { check: bool },
 }
@@ -189,6 +192,7 @@ impl Command {
             Self::Wallpaper(WallpaperCmd::Pack(PackCmd::Install)) => "wallpaper.pack.install",
             Self::Wallpaper(WallpaperCmd::Pack(PackCmd::Remove { .. })) => "wallpaper.pack.remove",
             Self::Backend(BackendCmd::Version) => "backend.version",
+            Self::Backend(BackendCmd::Ping) => "backend.ping",
             Self::Backend(BackendCmd::Update { .. }) => "backend.update",
             Self::Backend(BackendCmd::Install { .. }) => "backend.install",
             Self::Backend(BackendCmd::Doctor) => "backend.doctor",
@@ -198,6 +202,7 @@ impl Command {
             Self::Backend(BackendCmd::Config(BackendConfigCmd::Unset { .. })) => {
                 "backend.config.unset"
             }
+            Self::Doctor => "doctor",
             Self::Paths { .. } => "paths",
             Self::SelfUpdate { .. } => "self-update",
         }
@@ -335,6 +340,7 @@ enum PackCmd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum BackendCmd {
     Version,
+    Ping,
     Update { yes: bool },
     Install { yes: bool },
     Doctor,
@@ -709,10 +715,18 @@ fn parse_command(tokens: &[String]) -> Result<Command, CliError> {
         "config" => Ok(Command::Config(parse_config(rest)?)),
         "wallpaper" => Ok(Command::Wallpaper(parse_wallpaper(rest)?)),
         "backend" => Ok(Command::Backend(parse_backend(rest)?)),
+        "doctor" => parse_doctor(rest),
         "paths" => Ok(parse_paths(rest)?),
         "self-update" => Ok(parse_self_update(rest)?),
         other => Err(CliError::usage(format!("未知子命令：{other}"))),
     }
+}
+
+fn parse_doctor(tokens: &[String]) -> Result<Command, CliError> {
+    if let Some(extra) = tokens.first() {
+        return Err(unexpected(extra));
+    }
+    Ok(Command::Doctor)
 }
 
 fn parse_paths(tokens: &[String]) -> Result<Command, CliError> {
@@ -1378,6 +1392,12 @@ fn parse_backend(tokens: &[String]) -> Result<BackendCmd, CliError> {
             }
             Ok(BackendCmd::Version)
         }
+        "ping" => {
+            if !rest.is_empty() {
+                return Err(unexpected(&rest[0]));
+            }
+            Ok(BackendCmd::Ping)
+        }
         "update" => {
             let mut yes = false;
             for arg in rest {
@@ -1721,6 +1741,7 @@ fn execute(global: Global, command: Command, io: &CliIo<'_>) -> Result<Value, Cl
         Command::Config(command) => run_config_at(command, &global.settings_path()),
         Command::Wallpaper(command) => execute_wallpaper(&global, command, io),
         Command::Backend(command) => execute_backend(&global, command, io),
+        Command::Doctor => execute_doctor(&global),
         Command::Paths { open, target } => execute_paths(&global, open, target.as_deref()),
         Command::SelfUpdate { check: _ } => execute_self_update(),
     }
@@ -2440,6 +2461,51 @@ fn parse_backend_config_value(raw: &str) -> Value {
     serde_json::from_str::<Value>(trimmed).unwrap_or_else(|_| Value::String(trimmed.to_string()))
 }
 
+fn is_executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path)
+        .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+fn executable_in_path(name: &str) -> bool {
+    let Some(paths) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&paths).any(|dir| is_executable_file(&dir.join(name)))
+}
+
+fn execute_doctor(global: &Global) -> Result<Value, CliError> {
+    let mut data = execute_backend_doctor(global)?;
+    let settings = load_settings(global);
+    let game_dir = data
+        .get("game_dir")
+        .and_then(Value::as_str)
+        .map(PathBuf::from);
+    let display = std::env::var_os("WAYLAND_DISPLAY")
+        .filter(|value| !value.is_empty())
+        .or_else(|| std::env::var_os("DISPLAY").filter(|value| !value.is_empty()))
+        .map(|value| value.to_string_lossy().into_owned());
+    data["environment"] = json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "display": display,
+        "session": std::env::var("XDG_SESSION_TYPE").ok(),
+    });
+    data["tools"] = json!({
+        "curl": executable_in_path("curl"),
+        "tar": executable_in_path("tar"),
+        "sha512sum": executable_in_path("sha512sum"),
+        "sha256sum": executable_in_path("sha256sum"),
+        "xdg-open": executable_in_path("xdg-open"),
+        "python3": executable_in_path("python3"),
+        "uv": executable_in_path("uv"),
+    });
+    data["runtime"] = runtime_json(&runtime::status(&settings, game_dir.as_deref()));
+    Ok(data)
+}
+
 fn execute_backend_doctor(global: &Global) -> Result<Value, CliError> {
     let settings = load_settings(global);
     let program = managed::resolve_ww_program();
@@ -2552,6 +2618,16 @@ fn execute_backend(
                 "version": check.tool_version,
                 "latest_version": check.latest_tool_version,
                 "update_available": check.tool_update_available,
+            }))
+        }
+        BackendCmd::Ping => {
+            let program = managed::resolve_ww_program();
+            let client = spawn_backend()?;
+            let response = client.ping().map_err(backend_error)?;
+            Ok(json!({
+                "program": program,
+                "is_managed": managed::is_managed(Path::new(&program)),
+                "response": response,
             }))
         }
         BackendCmd::Update { yes } => {
@@ -2749,6 +2825,8 @@ mod tests {
             &["config", "set", "--json"],
             &["config", "reset", "--keep"],
             &["--config"],
+            &["doctor", "extra"],
+            &["backend", "ping", "extra"],
             &["paths", "backend"],
             &["self-update", "--bad"],
         ];
@@ -3164,6 +3242,14 @@ mod tests {
             )
         );
         assert_eq!(
+            parse_args(&args(&["backend", "ping"])).unwrap(),
+            Parsed::Run(test_global(None), Command::Backend(BackendCmd::Ping))
+        );
+        assert_eq!(
+            parse_args(&args(&["doctor"])).unwrap(),
+            Parsed::Run(test_global(None), Command::Doctor)
+        );
+        assert_eq!(
             parse_args(&args(&["backend", "doctor"])).unwrap(),
             Parsed::Run(test_global(None), Command::Backend(BackendCmd::Doctor))
         );
@@ -3496,6 +3582,18 @@ mod tests {
                 .is_some_and(|value| !value.is_empty())
         );
         assert!(doctor.get("stderr_tail").is_some());
+
+        let full = execute_doctor(&global).unwrap();
+        assert_eq!(full["config_path"], json!(config_path.display().to_string()));
+        assert_eq!(
+            full["environment"]["version"],
+            json!(env!("CARGO_PKG_VERSION"))
+        );
+        assert!(full["environment"]["os"].is_string());
+        assert!(full["environment"]["arch"].is_string());
+        assert!(full["tools"]["curl"].is_boolean());
+        assert!(full["tools"]["python3"].is_boolean());
+        assert!(full["runtime"]["prefix_dir"].is_string());
         let _ = fs::remove_dir_all(&dir);
     }
 
