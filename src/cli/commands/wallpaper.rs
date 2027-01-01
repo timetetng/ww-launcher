@@ -118,13 +118,8 @@ fn wallpaper_path_argument(key: &str) -> Option<&str> {
     if let Some(path) = trimmed.strip_prefix("custom:") {
         return Some(path);
     }
-    let path = std::path::Path::new(trimmed);
-    (path.is_absolute()
-        || trimmed == "~"
-        || trimmed.starts_with("~/")
-        || trimmed.starts_with("./")
-        || trimmed.starts_with("../"))
-    .then_some(trimmed)
+    (std::path::Path::new(trimmed).is_absolute() || trimmed == "~" || trimmed.contains('/'))
+        .then_some(trimmed)
 }
 
 pub(crate) fn execute_wallpaper(

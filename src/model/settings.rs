@@ -5,6 +5,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::wallpaper::WallpaperPackStatus;
+
 pub use crate::paths::settings_path;
 
 pub const SERVERS: [ServerSpec; 3] = [
@@ -128,7 +130,29 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    #[cfg(test)]
     pub fn normalize(&mut self) {
+        let pack = self
+            .wallpaper
+            .is_some()
+            .then(|| crate::wallpaper::status_at(&crate::wallpaper::pack_dir()));
+        self.normalize_with_optional_pack(pack.as_ref());
+    }
+
+    pub fn normalize_with_pack_dir(&mut self, pack_dir: &Path) {
+        let pack = self
+            .wallpaper
+            .is_some()
+            .then(|| crate::wallpaper::status_at(pack_dir));
+        self.normalize_with_optional_pack(pack.as_ref());
+    }
+
+    #[cfg(test)]
+    pub fn normalize_with_pack(&mut self, pack: &WallpaperPackStatus) {
+        self.normalize_with_optional_pack(Some(pack));
+    }
+
+    fn normalize_with_optional_pack(&mut self, pack: Option<&WallpaperPackStatus>) {
         self.rotate_secs = self.rotate_secs.clamp(5, 300);
         if !matches!(self.start_page.as_str(), "home" | "install") {
             self.start_page = "home".into();
@@ -194,12 +218,19 @@ impl AppSettings {
             }
         }
         if let Some(key) = self.wallpaper.clone() {
-            let pack = crate::wallpaper::status();
+            let fallback;
+            let pack = match pack {
+                Some(pack) => pack,
+                None => {
+                    fallback = crate::wallpaper::status_at(&crate::wallpaper::pack_dir());
+                    &fallback
+                }
+            };
             let available = crate::wallpaper_keys::source_wallpaper_keys(
                 &self.wallpaper_source,
                 self.custom_wallpaper_kind.as_deref(),
                 self.custom_wallpaper_path.as_deref(),
-                &pack,
+                pack,
             );
             if !available.iter().any(|candidate| candidate == &key) {
                 self.wallpaper = None;
@@ -212,11 +243,16 @@ impl AppSettings {
     }
 
     pub fn load_from(path: &Path) -> Self {
+        let pack_dir = crate::wallpaper::pack_dir_for_settings(path);
+        Self::load_from_with_pack_dir(path, &pack_dir)
+    }
+
+    pub fn load_from_with_pack_dir(path: &Path, pack_dir: &Path) -> Self {
         let Ok(text) = fs::read_to_string(path) else {
             return Self::default();
         };
         let mut settings: Self = serde_json::from_str(&text).unwrap_or_default();
-        settings.normalize();
+        settings.normalize_with_pack_dir(pack_dir);
         settings
     }
 
@@ -384,13 +420,14 @@ fn apply_config_updates(
     settings: &mut AppSettings,
     mut next_map: serde_json::Map<String, Value>,
     requested: serde_json::Map<String, Value>,
+    pack_dir: &Path,
 ) -> Result<serde_json::Map<String, Value>, String> {
     for (key, value) in &requested {
         next_map.insert(key.clone(), value.clone());
     }
     let mut next: AppSettings = serde_json::from_value(Value::Object(next_map))
         .map_err(|error| format!("配置值无效：{error}"))?;
-    next.normalize();
+    next.normalize_with_pack_dir(pack_dir);
     let actual_map = config_values(&next)?;
     for (key, requested_value) in &requested {
         let actual = actual_map
@@ -415,17 +452,36 @@ fn apply_config_updates(
     Ok(actual_map)
 }
 
+#[cfg(test)]
 pub fn config_set_value(settings: &mut AppSettings, key: &str, raw: &str) -> Result<Value, String> {
+    config_set_value_with_pack_dir(settings, key, raw, &crate::wallpaper::pack_dir())
+}
+
+pub fn config_set_value_with_pack_dir(
+    settings: &mut AppSettings,
+    key: &str,
+    raw: &str,
+    pack_dir: &Path,
+) -> Result<Value, String> {
     let updates = [(key.to_string(), raw.to_string())];
-    let mut updated = config_set_values(settings, &updates)?;
+    let mut updated = config_set_values_with_pack_dir(settings, &updates, pack_dir)?;
     updated
         .remove(key)
         .ok_or_else(|| format!("未知配置项：{key}"))
 }
 
+#[cfg(test)]
 pub fn config_set_values(
     settings: &mut AppSettings,
     updates: &[(String, String)],
+) -> Result<serde_json::Map<String, Value>, String> {
+    config_set_values_with_pack_dir(settings, updates, &crate::wallpaper::pack_dir())
+}
+
+pub fn config_set_values_with_pack_dir(
+    settings: &mut AppSettings,
+    updates: &[(String, String)],
+    pack_dir: &Path,
 ) -> Result<serde_json::Map<String, Value>, String> {
     let map = config_values(settings)?;
     let mut requested = serde_json::Map::new();
@@ -434,12 +490,21 @@ pub fn config_set_values(
         let value = prepare_config_value(key, current, raw)?;
         requested.insert(key.clone(), value);
     }
-    apply_config_updates(settings, map, requested)
+    apply_config_updates(settings, map, requested, pack_dir)
 }
 
+#[cfg(test)]
 pub fn config_set_json_values(
     settings: &mut AppSettings,
     updates: serde_json::Map<String, Value>,
+) -> Result<serde_json::Map<String, Value>, String> {
+    config_set_json_values_with_pack_dir(settings, updates, &crate::wallpaper::pack_dir())
+}
+
+pub fn config_set_json_values_with_pack_dir(
+    settings: &mut AppSettings,
+    updates: serde_json::Map<String, Value>,
+    pack_dir: &Path,
 ) -> Result<serde_json::Map<String, Value>, String> {
     let map = config_values(settings)?;
     let mut requested = serde_json::Map::new();
@@ -450,7 +515,7 @@ pub fn config_set_json_values(
         let value = prepare_typed_config_value(&key, value)?;
         requested.insert(key, value);
     }
-    apply_config_updates(settings, map, requested)
+    apply_config_updates(settings, map, requested, pack_dir)
 }
 
 pub fn config_unset_at(path: &Path, key: &str) -> Result<(), String> {

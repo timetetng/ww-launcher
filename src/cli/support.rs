@@ -108,7 +108,7 @@ impl Drop for CancelToken {
 }
 
 pub(crate) fn load_settings(global: &Global) -> AppSettings {
-    AppSettings::load_from(&global.settings_path())
+    AppSettings::load_from_with_pack_dir(&global.settings_path(), &global.wallpaper_dir())
 }
 
 pub(crate) fn save_settings(global: &Global, settings: &AppSettings) -> Result<(), CliError> {
