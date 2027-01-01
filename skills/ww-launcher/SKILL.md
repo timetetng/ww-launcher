@@ -19,9 +19,9 @@ license: MPL-2.0
   ```
 - 退出码：`0` 成功，`1` 运行失败（后端/文件/校验等），`2` 参数或用法错误。
 - 先查 `status` 或对应 `list`，再决定操作。下载/安装/更新/清理/切换服务器会改文件，先向用户确认；破坏性命令需要 `--yes`，只有在用户明确要求执行时才加。
-- 需要 `--yes` 的命令：`game stop`、`game update`（非 `--check`）、`resource remove`、`clean delete`、`server switch`、`wallpaper remove`、`wallpaper pack remove`、`backend update`、`runtime install --rebuild`。
-- 全局 `--game-dir PATH` 放在子命令前（或 `--game-dir=PATH`），覆盖本次游戏目录；`--json` 可放在任意位置，但 `config set <key> --json` 无法把字面量 `--json` 当值。
-- 配置/环境变量：启动器设置默认 `~/.config/ww-launcher/settings.json`（`WW_LAUNCHER_CONFIG` 可覆盖）；`WW_LAUNCHER_WW` 可指定 ww-manager 可执行文件。
+- 需要 `--yes` 的命令：`game stop`、`game update`（非 `--check`）、`game discard-pending`、`resource remove`、`clean delete`、`server switch`、`wallpaper remove`、`wallpaper pack remove`、`backend update`、`backend install`、`config reset`、`runtime install --rebuild`。
+- 全局 `--game-dir PATH`（或 `--game-dir=PATH`）放在子命令前，覆盖本次游戏目录；`--config PATH`（或 `--config=PATH`）覆盖本次读写和下载检查点使用的设置路径；`--json` 可放在任意位置，但 `config set <key> --json` 无法把字面量 `--json` 当值。
+- 配置/环境变量：启动器设置默认 `~/.config/ww-launcher/settings.json`（`WW_LAUNCHER_CONFIG` 可覆盖）；`WW_LAUNCHER_WW` 可指定 ww-manager 可执行文件。长操作响应 Ctrl-C，会向 ww-manager 发送 cancel。
 
 ## 命令速查
 
@@ -32,10 +32,14 @@ game launch [--tier sd|hd|uhd]
 game stop --yes
 game running
 game log [--tail N]
+game gacha
 game download [--server cn|bilibili|global] [--tier sd|hd|uhd] [--force]
 game sync [--new] [--recheck]
 game update --check
 game update --yes
+game pending
+game discard-pending --yes
+game resume
 
 runtime status
 runtime install [--check] [--proton VERSION] [--no-install] [--rebuild] [--yes]
@@ -54,18 +58,35 @@ server switch <cn|bilibili|global> [--force-sync] [--force] [--cache-mode MODE] 
 config list
 config get <key>
 config set <key> <value>
+config set k=v [k=v ...]
+config set --json '{"key": value}'
 config unset <key>
+config reset --yes [--keep a,b]
+config fonts
 
 wallpaper status
 wallpaper set <path> [--kind file|directory]
-wallpaper use <night|jade|amber|pack:ID>
+wallpaper use <key|path>
+wallpaper use --index N
+wallpaper source official|custom
 wallpaper remove --yes
 wallpaper pack status
 wallpaper pack install
 wallpaper pack remove --yes
 
 backend version
+backend ping
 backend update --yes
+backend install --yes
+backend config list
+backend config get <key>
+backend config set <key> <value>
+backend config unset <key>
+backend doctor
+
+doctor
+paths [--open [KEY]]
+self-update [--check]
 ```
 
 ## 常用工作流
@@ -76,18 +97,20 @@ backend update --yes
 ww-launcher --json status
 ```
 
-`data` 包含 `game_dir`、`server`、`game_version`、`active_tier`、`running`、`backend`（`version`/`latest_version`/`update_available`）、`runtime`（proton/prefix/game 路径与就绪状态）、`resources`（档位/状态/是否 active）、`disk_free_bytes`、`cache_bytes`、`incomplete`。
+`data` 包含 `game_dir`、`server`、`game_version`、`active_tier`、`running`、`backend`（`version`/`latest_version`/`update_available`）、`runtime`（proton/prefix/game 路径与就绪状态）、`resources`（档位/状态/是否 active）、`disk_free_bytes`、`cache_bytes`、`incomplete`、`pending_download`。
 
 ```bash
 ww-launcher --json game launch
 ww-launcher --json game launch --tier hd
 ww-launcher --json game running
 ww-launcher --json game log --tail 80
+ww-launcher --json game gacha
 ```
 
 - `game launch` 复用 `runtime::launch`；不传 `--tier` 时先查后端 active tier，找不到则取第一个已安装档位。命令在进程 spawn 后立即返回 `pid`、`mode`、`program`、`log_path`、`tier`，不会等待游戏退出。
 - 停止游戏必须 `--yes`，返回 `stopped_processes`，这是游戏主进程 + SDK/平台辅助进程 + 属于该游戏/prefix 的 Wine 相关进程的总数，不是游戏实例数。可能较大（例如 18）。
 - `game log` 读取本机 `game_log_path`（`WW_LINUX_HOME/logs/game.log` 或默认 `~/.local/share/ww-linux/logs/game.log`），不是后端 `log` RPC。
+- `game gacha` 调用后端 `log` RPC 查找抽卡记录链接，返回 `found`、`url`、`reason`。
 
 ### 游戏文件与增量更新
 
@@ -101,6 +124,7 @@ ww-launcher --json game update --yes
 - `game download` 默认 `--server cn --tier HD`。
 - `game update --check` 不执行修改，返回 `update_available`、`latest_version`、`package_cached`、`predownload_enabled`、`maintenance_end_unix`、`status`（`up_to_date`/`waiting`/`ready`）和 `action`（`apply`/`update`/`download`）。
 - `game update --yes` 按同一计划执行：已合并且可应用则 `apply`；未缓存且可立即更新则先 `download` 再 `apply`；维护前预下载模式只 `download`；等待维护结束时返回 `status:"waiting"` 且不操作。执行完成输出 `status:"done"`、`action` 和 `result`。
+- 下载检查点（默认与设置同目录的 `download-checkpoint.json`，随 `--config` 变化）：`game pending` 返回 `pending` 与 `path`；`game discard-pending --yes` 丢弃；`game resume` 按检查点动作继续未完成的增量下载、切服或 sync，成功后清理检查点，返回 `action`、`result`、`pending_cleared`。
 
 ### 运行环境
 
@@ -146,6 +170,8 @@ ww-launcher --json config list
 - 数值字段会被 `normalize()` 钳制到合法范围，输出返回实际写入值（如 `rotate_secs 999` 存入 `300`）。
 - 相互依赖的字段（`custom_wallpaper_kind`、`custom_wallpaper_path`、`wallpaper_source="custom"`）不能用 `config set` 单条凑出来，会被校验拒绝并提示改用 `wallpaper set`；拒绝时不修改配置文件。
 - `config unset` 返回 `unset:true` 和恢复默认后的 `effective_value`。
+- `config set k=v k2=v2` 与 `config set --json '{...}'` 批量更新并统一校验，失败时不写入文件；成功返回 `updated`。单条 `config set <key> <value>` 返回 `key`、`value`、`path`。
+- `config set` 会校验 `env_vars`、`resolution` 格式与镜像 URL；`config reset --yes` 重置为默认并默认保留 `game_dir`，可用 `--keep a,b` 覆盖保留项；`config fonts` 列出系统字体。
 
 ### 壁纸
 
@@ -153,29 +179,49 @@ ww-launcher --json config list
 ww-launcher --json wallpaper status
 ww-launcher --json wallpaper set ~/Pictures/wallpaper.png
 ww-launcher --json wallpaper set ~/Pictures/wallpapers --kind directory
+ww-launcher --json wallpaper use ~/Pictures/other.png
+ww-launcher --json wallpaper use custom:/home/me/Pictures/other.png
+ww-launcher --json wallpaper use --index 0
 ww-launcher --json wallpaper use night
+ww-launcher --json wallpaper source custom
 ww-launcher --json wallpaper pack status
 ww-launcher --json wallpaper pack install
 ww-launcher --json wallpaper remove --yes
 ```
 
 - 只覆盖可配置部分：自定义壁纸路径/目录、当前选择、官方壁纸包安装/移除/状态。动画、模糊、调色、渲染等纯视觉效果不走 CLI。
-- `available_keys` 与 GUI 当前可用池一致：未安装官方壁纸包时是 `night/jade/amber`；安装壁纸包后只列出已安装的 `pack:<id>`，此时内置 key 会被 `wallpaper use` 拒绝。
-- `wallpaper remove --yes` 清空自定义壁纸设置并回退官方源，不删除用户源文件；`wallpaper pack remove --yes` 才删除包文件。
+- `wallpaper set <path>` 与 `wallpaper use <path>` 都能直接填写本地图片或目录路径并立即设为当前背景（`~` 会展开，目录只读取第一层支持的图片）；`wallpaper use` 也接受 `custom:<路径>`、已配置池里的 key、`pack:ID` 或 `night/jade/amber`。`wallpaper use --index N` 按 `available_keys` 下标选择。
+- `available_keys` 与 GUI 当前可用池一致：未安装官方壁纸包时官方 key 是 `night/jade/amber`；安装壁纸包后只列出已安装的 `pack:<id>`，此时内置 key 会被 `wallpaper use` 拒绝；配置了自定义图片/目录时自定义 `custom:<路径>` 也会出现在池中。
+- `wallpaper source official|custom` 切换来源并保留自定义路径；`wallpaper remove --yes` 清空自定义壁纸设置并回退官方源（当前选择回落到官方池首项），不删除用户源文件；`wallpaper pack remove --yes` 才删除包文件。
 
-### 后端版本与更新
+### 后端与调试
 
 ```bash
 ww-launcher --json backend version
+ww-launcher --json backend ping
 ww-launcher --json backend update --yes
+ww-launcher --json backend install --yes
+ww-launcher --json backend config list
+ww-launcher --json backend config get language
+ww-launcher --json backend config set language zh-CN
+ww-launcher --json backend config unset language
+ww-launcher --json backend doctor
+ww-launcher --json doctor
+ww-launcher --json paths
+ww-launcher --json paths --open game
+ww-launcher --json self-update --check
 ```
 
-`backend version` 返回 ww-manager 的 `version`、`latest_version`、`update_available`；`backend update` 透传 ww-manager 更新结果。
+- `backend version` 返回 ww-manager 的 `version`、`latest_version`、`update_available`；`backend ping` 检查后端是否响应并返回 `program`、`is_managed`、`response`；`backend update` 透传 ww-manager 更新结果，托管后端走 `managed::update`；`backend install` 安装启动器托管的 ww-manager。
+- `backend config` 读写 ww-manager 配置（`set` 的值按 JSON 解析，失败则作为字符串）；`backend doctor` 输出后端程序、托管路径、配置/游戏/壁纸/日志/检查点路径、`stderr_tail` 与后端错误。
+- `doctor` 在 `backend doctor` 基础上附带 `environment`（版本/系统/架构/显示会话）、`tools`（curl/tar/sha512sum/sha256sum/xdg-open/python3/uv 是否在 PATH）和 `runtime`（proton/prefix/游戏路径与就绪状态）。
+- `paths` 返回 `config/settings/wallpaper/backend/game/log/checkpoint`；`paths --open [KEY]` 调用 `xdg-open` 打开对应目录或文件，`KEY` 缺省为 `config`。
+- `self-update --check` 请求 GitHub latest Release，返回 `current`、`latest`、`update_available`、`release_url`，不下载安装。
 
 ## 常见错误
 
 - `exit 2` + `kind:"usage"`：参数/子命令/档位/服务器名错误，或破坏性命令缺少 `--yes`。先读 `error` 修正参数，不要绕过 `--yes`。
 - `尚未设置游戏目录`：给命令加全局 `--game-dir /path/to/game`，或用 `config set game_dir /path` 设置。
-- 后端启动失败：检查 `ww` 是否在 PATH，或用 `WW_LAUNCHER_WW=/path/to/ww`。
+- 后端启动失败：检查 `ww` 是否在 PATH，或用 `WW_LAUNCHER_WW=/path/to/ww`；用 `doctor` 或 `backend doctor` 查看程序路径、工具、运行时与日志尾部。
 - 长任务超时：CLI 本身会等到完成并在 stderr 持续输出进度/日志；执行环境有超时限制时用后台任务运行并读取 stderr，不要反复重发操作。
-- `wallpaper use` 拒绝内置 key：官方壁纸包已安装，用 `wallpaper status` 查看 `available_keys` 里的 `pack:<id>`。
+- `wallpaper use` 拒绝内置 key：官方壁纸包已安装，用 `wallpaper status` 查看 `available_keys` 里的 `pack:<id>`（或直接给本地图片/目录路径切换为自定义壁纸）。
