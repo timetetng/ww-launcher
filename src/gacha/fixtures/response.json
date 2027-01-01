@@ -1,0 +1,33 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": [
+    {
+      "cardPoolType": "角色精准调谐",
+      "resourceId": 21010043,
+      "qualityLevel": 3,
+      "resourceType": "武器",
+      "name": "远行者长刃·辟路",
+      "count": 1,
+      "time": "2025-03-27 10:19:52"
+    },
+    {
+      "cardPoolType": "角色精准调谐",
+      "resourceId": 1301,
+      "qualityLevel": 5,
+      "resourceType": "角色",
+      "name": "卡卡罗",
+      "count": 1,
+      "time": "2025-03-27 10:19:50"
+    },
+    {
+      "cardPoolType": "角色精准调谐",
+      "resourceId": 1302,
+      "qualityLevel": 4,
+      "resourceType": "角色",
+      "name": "秧秧",
+      "count": 1,
+      "time": "2025-03-27 10:19:48"
+    }
+  ]
+}
