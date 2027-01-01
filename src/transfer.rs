@@ -73,18 +73,25 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-pub fn checkpoint_path() -> PathBuf {
-    crate::model::settings_path().with_file_name("download-checkpoint.json")
+pub fn checkpoint_path_for(settings_path: &Path) -> PathBuf {
+    settings_path.with_file_name("download-checkpoint.json")
 }
 
-pub fn load_pending() -> Option<DownloadCheckpoint> {
-    let bytes = fs::read(checkpoint_path()).ok()?;
+pub fn checkpoint_path() -> PathBuf {
+    checkpoint_path_for(&crate::model::settings_path())
+}
+
+pub fn load_pending_at(path: &Path) -> Option<DownloadCheckpoint> {
+    let bytes = fs::read(path).ok()?;
     let checkpoint: DownloadCheckpoint = serde_json::from_slice(&bytes).ok()?;
     checkpoint.is_valid().then_some(checkpoint)
 }
 
-pub fn save_pending(checkpoint: &DownloadCheckpoint) -> Result<(), String> {
-    let path = checkpoint_path();
+pub fn load_pending() -> Option<DownloadCheckpoint> {
+    load_pending_at(&checkpoint_path())
+}
+
+pub fn save_pending_at(checkpoint: &DownloadCheckpoint, path: &Path) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| format!("无法创建下载断点目录：{error}"))?;
     }
@@ -96,9 +103,9 @@ pub fn save_pending(checkpoint: &DownloadCheckpoint) -> Result<(), String> {
         now_ms()
     ));
     fs::write(&temp, &json).map_err(|error| format!("无法写入下载断点：{error}"))?;
-    if fs::rename(&temp, &path).is_err() {
-        let _ = fs::remove_file(&path);
-        if let Err(error) = fs::rename(&temp, &path) {
+    if fs::rename(&temp, path).is_err() {
+        let _ = fs::remove_file(path);
+        if let Err(error) = fs::rename(&temp, path) {
             let _ = fs::remove_file(&temp);
             return Err(format!("无法保存下载断点：{error}"));
         }
@@ -106,12 +113,20 @@ pub fn save_pending(checkpoint: &DownloadCheckpoint) -> Result<(), String> {
     Ok(())
 }
 
-pub fn discard_pending() -> Result<(), String> {
-    match fs::remove_file(checkpoint_path()) {
+pub fn save_pending(checkpoint: &DownloadCheckpoint) -> Result<(), String> {
+    save_pending_at(checkpoint, &checkpoint_path())
+}
+
+pub fn discard_pending_at(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(format!("无法丢弃已保存的下载进度：{error}")),
     }
+}
+
+pub fn discard_pending() -> Result<(), String> {
+    discard_pending_at(&checkpoint_path())
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

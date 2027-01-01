@@ -8,7 +8,7 @@ use crate::model::{
     APPLY_POLICY_IMMEDIATE, APPLY_POLICY_WAIT, AppSettings, CleanCategory, RealStatus,
     ResourceTier, UpdateCheck,
 };
-use crate::wallpaper::{self, CustomImage, WallpaperPackItem, WallpaperPackStatus};
+use crate::wallpaper::{self, CustomImage, WallpaperPackStatus};
 
 pub fn unix_now() -> f64 {
     SystemTime::now()
@@ -178,32 +178,25 @@ pub fn prepare_custom_wallpaper(
     Ok((next, images))
 }
 
-pub const BUILTIN_WALLPAPER_KEYS: [&str; 3] = ["night", "jade", "amber"];
+pub use crate::wallpaper_keys::{available_wallpaper_keys, installed_wallpaper_pack_items};
 
-pub fn installed_wallpaper_pack_items(
-    pack: &WallpaperPackStatus,
-) -> Option<Vec<&WallpaperPackItem>> {
-    if pack.installed_count > 0 {
-        let mut items: Vec<&WallpaperPackItem> =
-            pack.items.iter().filter(|item| item.installed).collect();
-        items.sort_by_key(|item| item.order);
-        Some(items)
-    } else {
-        None
-    }
+pub fn custom_wallpaper_keys(settings: &AppSettings) -> Vec<String> {
+    crate::wallpaper_keys::custom_wallpaper_keys(
+        settings.custom_wallpaper_kind.as_deref(),
+        settings.custom_wallpaper_path.as_deref(),
+    )
 }
 
-pub fn available_wallpaper_keys(pack: &WallpaperPackStatus) -> Vec<String> {
-    match installed_wallpaper_pack_items(pack) {
-        Some(items) => items
-            .into_iter()
-            .map(|item| format!("pack:{}", item.id))
-            .collect(),
-        None => BUILTIN_WALLPAPER_KEYS
-            .iter()
-            .map(|key| (*key).to_string())
-            .collect(),
-    }
+pub fn available_wallpaper_keys_for(
+    settings: &AppSettings,
+    pack: &WallpaperPackStatus,
+) -> Vec<String> {
+    crate::wallpaper_keys::available_wallpaper_keys_for(
+        &settings.wallpaper_source,
+        settings.custom_wallpaper_kind.as_deref(),
+        settings.custom_wallpaper_path.as_deref(),
+        pack,
+    )
 }
 
 pub fn clear_custom_wallpaper(settings: &mut AppSettings) {
@@ -229,6 +222,7 @@ pub fn delete_clean_targets(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wallpaper::WallpaperPackItem;
 
     fn update(available: bool, cached: bool, predownload: bool, end: Option<f64>) -> UpdateCheck {
         UpdateCheck {
@@ -324,6 +318,54 @@ mod tests {
     }
 
     #[test]
+    fn wallpaper_keys_include_custom_pool() {
+        let dir = std::env::temp_dir().join(format!("ww-ops-wallpaper-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("pic.png");
+        std::fs::write(&image, b"x").unwrap();
+        let canonical = std::fs::canonicalize(&image).unwrap();
+        let settings = AppSettings {
+            custom_wallpaper_kind: Some("file".into()),
+            custom_wallpaper_path: Some(canonical.display().to_string()),
+            wallpaper_source: "custom".into(),
+            ..AppSettings::default()
+        };
+        let key = format!("custom:{}", canonical.display());
+        assert_eq!(custom_wallpaper_keys(&settings), vec![key.clone()]);
+        let pack = WallpaperPackStatus::default();
+        let keys = available_wallpaper_keys_for(&settings, &pack);
+        assert_eq!(keys.first().map(String::as_str), Some(key.as_str()));
+        assert!(keys.iter().any(|candidate| candidate == "night"));
+        assert_eq!(
+            crate::wallpaper_keys::source_wallpaper_keys(
+                "custom",
+                settings.custom_wallpaper_kind.as_deref(),
+                settings.custom_wallpaper_path.as_deref(),
+                &pack,
+            ),
+            vec![key.clone()]
+        );
+        let official = AppSettings {
+            wallpaper_source: "official".into(),
+            ..settings.clone()
+        };
+        let keys = available_wallpaper_keys_for(&official, &pack);
+        assert!(keys.iter().any(|candidate| candidate == &key));
+        assert_eq!(keys.first().map(String::as_str), Some("night"));
+        assert_eq!(
+            crate::wallpaper_keys::source_wallpaper_keys(
+                "official",
+                official.custom_wallpaper_kind.as_deref(),
+                official.custom_wallpaper_path.as_deref(),
+                &pack,
+            ),
+            available_wallpaper_keys(&pack)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn wallpaper_keys_follow_installed_pack_pool() {
         let empty = WallpaperPackStatus::default();
         assert_eq!(
@@ -372,6 +414,13 @@ mod tests {
             ..WallpaperPackStatus::default()
         };
         assert_eq!(available_wallpaper_keys(&pack), vec!["pack:a".to_string()]);
+        assert_eq!(
+            crate::wallpaper_keys::source_wallpaper_keys("official", None, None, &pack),
+            vec!["pack:a".to_string()]
+        );
+        assert!(
+            crate::wallpaper_keys::source_wallpaper_keys("custom", None, None, &pack).is_empty()
+        );
     }
 
     #[test]

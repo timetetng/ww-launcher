@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::model::settings_path;
+use crate::paths::settings_path;
 use crate::theme::ThemeColors;
 
 const CATALOG_JSON: &str = include_str!("../assets/wallpaper-pack.catalog.json");

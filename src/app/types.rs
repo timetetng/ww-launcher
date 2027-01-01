@@ -1,0 +1,356 @@
+use std::cell::Cell;
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::Sender;
+use std::time::Instant;
+
+use gpui_kit::component::input::InputState;
+use gpui_kit::component::slider::SliderState;
+use gpui_kit::{Entity, Hsla};
+use serde_json::Value;
+use ww_launcher::backend::{BackendClient, BackendError};
+
+use crate::logging::LogTone;
+use crate::model::{
+    AppSettings, CleanCategory, ConfigSnapshot, LogLookup, RealStatus, ResourceTier, UpdateCheck,
+};
+use crate::onboarding_state::OnboardingState;
+use crate::progress::ProgressView;
+use crate::runtime;
+use crate::theme::Palette;
+use crate::transfer::{DownloadCheckpoint, UpdatePlan};
+use crate::wallpaper::{CustomImage, WallpaperPackStatus, WallpaperProgress};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Home,
+    Install,
+    Clean,
+    Settings,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
+    Appearance,
+    Runtime,
+    Maintenance,
+    Config,
+    About,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ProgressStyle {
+    MaterialLine,
+    WaterFill,
+}
+
+#[derive(Clone)]
+pub struct Wallpaper {
+    pub key: String,
+    pub title: String,
+    pub subtitle: String,
+    pub path: PathBuf,
+    pub palette: Palette,
+    pub palette_ready: bool,
+}
+
+#[derive(Clone)]
+pub struct Server {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub version: String,
+    pub color: Hsla,
+}
+
+#[derive(Clone)]
+pub struct LogLine {
+    pub message: String,
+    pub time: String,
+    pub tone: LogTone,
+}
+
+#[derive(Clone)]
+pub struct Toast {
+    pub message: String,
+    pub kind: ToastKind,
+    pub expires: Instant,
+}
+
+#[derive(Clone, Copy)]
+pub enum ToastKind {
+    Success,
+    Error,
+}
+
+#[derive(Clone)]
+pub enum ConfirmAction {
+    SetupRun,
+    CleanTargets(Vec<(String, Option<String>)>),
+    RemoveTier(String),
+    InstallTier(String),
+    Checkout(String),
+    DownloadGame { server: String, tier: String },
+    StopGame,
+}
+
+#[derive(Clone)]
+pub struct ConfirmDialog {
+    pub title: String,
+    pub message: String,
+    pub confirm_label: String,
+    pub danger: bool,
+    pub action: ConfirmAction,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MetaField {
+    LaunchCommand,
+    ProtonVersion,
+    ProtonDir,
+    PrefixPath,
+    EnvVars,
+    Resolution,
+    ExtraArgs,
+}
+
+impl MetaField {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::LaunchCommand => "自定义启动命令",
+            Self::ProtonVersion => "dwproton 版本",
+            Self::ProtonDir => "dwproton 目录",
+            Self::PrefixPath => "Prefix 路径",
+            Self::EnvVars => "自定义环境变量",
+            Self::Resolution => "分辨率",
+            Self::ExtraArgs => "额外游戏参数",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::LaunchCommand => {
+                "留空时使用内建 dwproton 启动；填写后改为执行该命令（由 /bin/sh -c 解析）。"
+            }
+            Self::ProtonVersion => "填写具体 dwproton 版本号，或填写 latest 使用最新版本。",
+            Self::ProtonDir => "可选：直接指定已解压的 dwproton 目录，留空时自动检测与下载。",
+            Self::PrefixPath => "可选：Wine prefix 目录，留空时使用 $WW_LINUX_HOME/prefix。",
+            Self::EnvVars => "KEY=VALUE，可用换行或分号分隔多条；在启动游戏时注入。",
+            Self::Resolution => "留空由游戏决定，或填写例如 1920x1080。",
+            Self::ExtraArgs => "按 shell 规则拆分后追加给游戏可执行文件，例如 -windowed -dx12。",
+        }
+    }
+
+    pub fn value(self, settings: &AppSettings) -> String {
+        match self {
+            Self::LaunchCommand => settings.launch_command.clone(),
+            Self::ProtonVersion => settings.proton_version.clone(),
+            Self::ProtonDir => settings.proton_dir.clone(),
+            Self::PrefixPath => settings.prefix_path.clone(),
+            Self::EnvVars => settings.env_vars.clone(),
+            Self::Resolution => settings.resolution.clone(),
+            Self::ExtraArgs => settings.extra_args.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FontTarget {
+    Ui,
+    Data,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum UpdateMirrorField {
+    Github,
+    Pypi,
+}
+
+pub enum Modal {
+    None,
+    Confirm(ConfirmDialog),
+    EditConfig { key: String, description: String },
+    EditGameDir,
+    EditMeta(MetaField),
+    Log(LogLookup),
+    Wallpaper,
+    WallpaperPath,
+    Backend,
+    FontPicker(FontTarget),
+    EditThemeColor,
+    EditUpdateMirror(UpdateMirrorField),
+    Onboarding,
+}
+
+pub enum UiMessage {
+    Status(Result<Value, BackendError>),
+    Config(Result<Value, BackendError>),
+    Resources(Result<Value, BackendError>),
+    Clean(Result<Value, BackendError>),
+    CleanDone(Result<Value, BackendError>),
+    SetupDone(Result<runtime::SetupOutcome, String>),
+    RuntimeLog(String),
+    GameLog(String),
+    Cancel(Result<Value, BackendError>),
+    Launch(Result<runtime::LaunchInfo, String>),
+    GameStop(Result<usize, String>),
+    Log(Result<Value, BackendError>),
+    ConfigSet(Result<Value, BackendError>),
+    ConfigReset(Result<Value, BackendError>),
+    UpdateCheck(Result<Value, BackendError>),
+    TierAction {
+        tier: String,
+        result: Result<Value, BackendError>,
+    },
+    Checkout(Result<Value, BackendError>),
+    GameJob {
+        label: String,
+        result: Result<Value, BackendError>,
+    },
+    Incremental {
+        action: String,
+        result: Result<Value, BackendError>,
+    },
+    ResumeDownload(Result<Value, BackendError>),
+    ToolUpdate(Result<Value, BackendError>),
+    WallpaperProgress(WallpaperProgress),
+    WallpaperLog {
+        level: &'static str,
+        message: String,
+    },
+    WallpaperFetch(Result<WallpaperPackStatus, String>),
+    WallpaperRemoved(Result<WallpaperPackStatus, String>),
+    WallpaperPicked {
+        kind: String,
+        result: Result<Option<PathBuf>, String>,
+    },
+    LauncherUpdate(Result<String, String>),
+    ToolUpdateLog {
+        level: &'static str,
+        message: String,
+    },
+    OnboardingBackendLog {
+        level: &'static str,
+        message: String,
+    },
+    OnboardingBackendDone(Result<String, String>),
+    OnboardingDirPicked(Result<Option<PathBuf>, String>),
+}
+
+#[derive(Clone)]
+pub enum LauncherUpdateInfo {
+    UpToDate(String),
+    Available(String),
+    Failed(String),
+}
+
+pub struct LauncherView {
+    pub wallpapers: Vec<Wallpaper>,
+    pub builtin_wallpapers: Vec<Wallpaper>,
+    pub wallpaper_pack: WallpaperPackStatus,
+    pub custom_images: Vec<CustomImage>,
+    pub palette_cache: HashMap<String, Palette>,
+    pub wallpaper_busy: bool,
+    pub wallpaper_progress: Option<WallpaperProgress>,
+    pub wallpaper_pick_busy: bool,
+    pub wallpaper_cancel: Arc<AtomicBool>,
+    pub order: Vec<usize>,
+    pub order_pos: usize,
+    pub current: usize,
+    pub paused: bool,
+    pub idle_secs: u64,
+    pub servers: Vec<Server>,
+    pub selected_server: usize,
+    pub download_server: usize,
+    pub download_tier: usize,
+    pub tier_index: usize,
+    pub tier_open: bool,
+    pub nav_menu_open: bool,
+    pub page: Page,
+    pub previous_page: Option<Page>,
+    pub page_anim_seq: u64,
+    pub previous_settings_tab: Option<SettingsTab>,
+    pub settings_tab_anim_seq: u64,
+    pub bezier_drag: Option<usize>,
+    pub bezier_chart_rect: Rc<Cell<(f32, f32, f32, f32)>>,
+    pub system_fonts: Vec<String>,
+    pub settings_tab: SettingsTab,
+    pub settings: AppSettings,
+    pub settings_dirty: bool,
+    pub backend: Option<BackendClient>,
+    pub backend_error: Option<String>,
+    pub status: Option<RealStatus>,
+    pub config: Option<ConfigSnapshot>,
+    pub resources: Option<Vec<ResourceTier>>,
+    pub setup: Option<runtime::RuntimeStatus>,
+    pub clean_categories: Option<Vec<CleanCategory>>,
+    pub selected_clean: Vec<String>,
+    pub log_lookup: Option<LogLookup>,
+    pub status_busy: bool,
+    pub config_busy: bool,
+    pub resources_busy: bool,
+    pub setup_busy: bool,
+    pub clean_busy: bool,
+    pub log_busy: bool,
+    pub config_mutating: bool,
+    pub setup_running: bool,
+    pub launching: bool,
+    pub game_running: bool,
+    pub stopping_game: bool,
+    pub game_launch_started: Option<Instant>,
+    pub checkout_busy: bool,
+    pub checkout_target: Option<String>,
+    pub game_job: Option<String>,
+    pub game_job_kind: Option<&'static str>,
+    pub incremental_busy: Option<String>,
+    pub resume_busy: bool,
+    pub pending_download: Option<DownloadCheckpoint>,
+    pub resume_prompt_open: bool,
+    pub last_checkpoint_save: Option<Instant>,
+    pub update_plan: UpdatePlan,
+    pub plan_identity: String,
+    pub plan_auto_apply_attempted: bool,
+    pub plan_dismissed: bool,
+    pub last_plan_check: Option<Instant>,
+    pub tool_updating: bool,
+    pub update_check: Option<UpdateCheck>,
+    pub update_check_busy: bool,
+    pub manual_update_check: bool,
+    pub last_update_check: Option<Instant>,
+    pub launcher_update_busy: bool,
+    pub launcher_update: Option<LauncherUpdateInfo>,
+    pub tier_busy: Option<String>,
+    pub modal: Modal,
+    pub onboarding: OnboardingState,
+    pub onboarding_dismissed: bool,
+    pub onboarding_input: Entity<InputState>,
+    pub backend_install_running: bool,
+    pub backend_install_cancel: Arc<AtomicBool>,
+    pub onboarding_pick_busy: bool,
+    pub setup_cancel: Arc<AtomicBool>,
+    pub text_input: Entity<InputState>,
+    pub font_search: Entity<InputState>,
+    pub slider_brightness: Entity<SliderState>,
+    pub slider_blur: Entity<SliderState>,
+    pub slider_glass: Entity<SliderState>,
+    pub slider_speed: Entity<SliderState>,
+    pub ui_tx: Sender<UiMessage>,
+    pub last_log: Option<String>,
+    pub logs: VecDeque<LogLine>,
+    pub activity_error: bool,
+    pub activity_visible_until: Option<Instant>,
+    pub activity_leaving_until: Option<Instant>,
+    pub activity_hidden: bool,
+    pub activity_anim_seq: u64,
+    pub cancel_requested: bool,
+    pub progress: Option<ProgressView>,
+    pub progress_tasks: HashMap<u64, ProgressView>,
+    pub progress_seen_overall: bool,
+    pub progress_seq: u64,
+    pub wave_phase: f32,
+    pub toast: Option<Toast>,
+    pub toast_seq: u64,
+    pub confirm_remember: bool,
+}
