@@ -13,6 +13,7 @@ use gpui_kit::{Entity, Hsla};
 use serde_json::Value;
 use ww_launcher::backend::{BackendClient, BackendError};
 
+use crate::home::StatsSnapshot;
 use crate::logging::LogTone;
 use crate::model::{
     AppSettings, CleanCategory, ConfigSnapshot, LogLookup, RealStatus, ResourceTier, UpdateCheck,
@@ -29,6 +30,7 @@ pub enum Page {
     Home,
     Install,
     Clean,
+    Stats,
     Settings,
 }
 
@@ -237,6 +239,8 @@ pub enum UiMessage {
     },
     OnboardingBackendDone(Result<String, String>),
     OnboardingDirPicked(Result<Option<PathBuf>, String>),
+    Stats(StatsSnapshot),
+    KurobbsSync(Result<(), String>),
 }
 
 #[derive(Clone)]
@@ -286,6 +290,9 @@ pub struct LauncherView {
     pub resources: Option<Vec<ResourceTier>>,
     pub setup: Option<runtime::RuntimeStatus>,
     pub clean_categories: Option<Vec<CleanCategory>>,
+    pub stats: Option<StatsSnapshot>,
+    pub stats_busy: bool,
+    pub stats_sync_busy: bool,
     pub selected_clean: Vec<String>,
     pub log_lookup: Option<LogLookup>,
     pub status_busy: bool,

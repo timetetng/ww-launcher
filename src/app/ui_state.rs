@@ -267,6 +267,7 @@ impl LauncherView {
                 self.refresh_resources(cx);
             }
             Page::Clean => self.refresh_clean(cx),
+            Page::Stats => self.refresh_stats(cx),
             Page::Settings => self.refresh_config(cx),
         }
         cx.notify();
