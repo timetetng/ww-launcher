@@ -107,24 +107,37 @@ cargo test
 
 提交前确保 `cargo check` 无 warning、`cargo test` 通过。
 
+### 架构
+
+入口按参数分流：`src/main.rs` 无参数时初始化 GPUI 窗口；带子命令时进入 CLI，不初始化窗口。CLI 与 GUI 共用同一套业务和数据模型。
+
+- 界面层：`app.rs` 保存 `LauncherView` 状态与交互；`render.rs`、`home.rs`、`install.rs`、`settings.rs`、`clean.rs`、`modal.rs`、`onboarding.rs`、`about.rs` 负责页面与弹窗；`components.rs`、`icons.rs`、`theme.rs`、`motion.rs` 提供组件、图标、配色和动效。
+- 命令行层：`cli.rs` 负责参数解析、命令分发、人类可读 / `--json` 输出与退出码。配置、壁纸、路径和待处理检查点命令直接读写本地文件；其余命令通过 `backend.rs` 调用 ww-manager 的 stdio 协议。
+- 共享业务层：`ops.rs` 放 CLI 与 GUI 共用的操作决策；`runtime.rs` 负责运行环境、游戏启动与日志；`wallpaper.rs` 负责壁纸包与自定义壁纸；`managed.rs` 负责受管 ww-manager 的安装与更新；`transfer.rs` 负责下载检查点与更新计划。
+- 数据层：`model.rs` 定义 `AppSettings`、协议数据结构、配置校验与持久化。设置默认位于 `~/.config/ww-launcher/settings.json`，可由 `WW_LAUNCHER_CONFIG` 或全局 `--config PATH` 覆盖；下载检查点位于设置文件同目录的 `download-checkpoint.json`。
+- 集成测试：`tests/` 通过 `CARGO_BIN_EXE_ww-launcher` 运行真实二进制，使用临时目录隔离配置、检查点、壁纸目录和 HOME，不启动后端或访问网络。
+
 ### 目录结构
 
 | 路径 | 职责 |
 | --- | --- |
 | `src/main.rs` | 入口：无参数启动窗口，带子命令进入 CLI |
+| `src/lib.rs` | 库导出（`backend`、`managed`） |
 | `src/cli.rs` | CLI 参数解析、命令分发与输出 |
 | `src/ops.rs` | CLI 与 GUI 共用的业务操作 |
 | `src/app.rs` | 状态、UiMessage 通道与交互 |
-| `src/render.rs` | 页面 / 顶栏 / 侧边栏渲染 |
-| `src/settings.rs` | 设置页 |
+| `src/render.rs` / `src/home.rs` / `src/install.rs` / `src/clean.rs` | 主页面、安装页与清理页渲染 |
+| `src/settings.rs` / `src/modal.rs` / `src/onboarding.rs` | 设置页、弹窗与首次启动引导 |
 | `src/about.rs` | 关于页与启动器更新检查 |
-| `src/backend.rs` | 与 ww-manager 的协议通信 |
-| `src/runtime.rs` | 运行环境安装与游戏启动 |
+| `src/backend.rs` | 与 ww-manager 的协议通信客户端 |
+| `src/managed.rs` | 受管 ww-manager / uv 的安装与更新 |
+| `src/runtime.rs` | 运行环境安装、游戏启动与日志路径 |
 | `src/wallpaper.rs` | 壁纸包、自定义壁纸与轮换 |
-| `src/model.rs` | 设置与协议数据结构 |
-| `src/theme.rs` | 配色与调色板提取 |
-| `src/motion.rs` | 页面切换与贝塞尔动效 |
+| `src/transfer.rs` | 下载检查点与更新计划读取 |
+| `src/model.rs` | 设置与协议数据结构、配置校验 |
+| `src/theme.rs` / `src/motion.rs` | 配色与调色板提取、页面切换与动效 |
 | `src/components.rs` / `src/icons.rs` | 基础组件与内嵌 SVG 图标 |
+| `tests/` | 真实二进制 CLI 集成测试 |
 | `skills/ww-launcher/` | Agent skill（SKILL.md） |
 | `skills/install.sh` | Agent skill 安装脚本 |
 | `.claude-plugin/marketplace.json` | Claude Code 插件市场清单 |
