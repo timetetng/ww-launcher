@@ -1,0 +1,22 @@
+{
+  "name": "测试漂泊者",
+  "id": 100000001,
+  "creatTime": 1700000000,
+  "activeDays": 365,
+  "level": 80,
+  "worldLevel": 8,
+  "roleNum": 42,
+  "bigCount": 10,
+  "smallCount": 20,
+  "achievementCount": 300,
+  "achievementStar": 50,
+  "boxList": [{"boxName": "宝箱", "num": 12}],
+  "treasureBoxList": [{"name": "潮汐之遗", "num": 3}],
+  "phantomBoxList": [{"name": "声骸", "num": 5}],
+  "weeklyInstCount": 3,
+  "weeklyInstCountLimit": 3,
+  "storeEnergy": 120,
+  "storeEnergyLimit": 240,
+  "rougeScore": 100,
+  "rougeScoreLimit": 200
+}

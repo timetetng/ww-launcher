@@ -1,0 +1,36 @@
+{
+  "isUnlock": true,
+  "endTime": 1768000000,
+  "reward": 100,
+  "totalReward": 200,
+  "modeDetails": [
+    {
+      "hasRecord": true,
+      "isUnlock": true,
+      "modeId": 1,
+      "rank": 3,
+      "score": 12000,
+      "bossCount": 10,
+      "passBoss": 8,
+      "round": 4,
+      "teams": [
+        {
+          "bossCount": 2,
+          "buffs": [
+            {"buffIcon": "", "buffId": 7, "buffName": "测试buff", "desc": "desc"}
+          ],
+          "passBoss": 2,
+          "roleIcons": [""],
+          "roleList": [
+            {"iconUrl": "", "roleId": 1603, "skillBranchIndex": 2}
+          ],
+          "round": 1,
+          "score": 6000
+        }
+      ]
+    },
+    {
+      "modeId": 0
+    }
+  ]
+}

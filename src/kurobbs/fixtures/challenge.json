@@ -1,0 +1,22 @@
+{
+  "isUnlock": true,
+  "open": true,
+  "areaId": 1,
+  "areaName": "全息",
+  "challengeInfo": {
+    "1": [
+      {
+        "challengeId": 1,
+        "bossHeadIcon": "",
+        "bossIconUrl": "",
+        "bossLevel": 90,
+        "bossName": "测试BOSS",
+        "passTime": 95,
+        "difficulty": 1,
+        "roles": [
+          {"roleName": "测试角色", "roleHeadIcon": "", "roleLevel": 90}
+        ]
+      }
+    ]
+  }
+}

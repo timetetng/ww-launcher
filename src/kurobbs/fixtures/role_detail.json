@@ -1,0 +1,87 @@
+{
+  "role": {
+    "roleId": 1603,
+    "level": 90,
+    "breach": 6,
+    "roleName": "测试角色",
+    "starLevel": 5,
+    "attributeId": 6,
+    "attributeName": "湮灭",
+    "weaponTypeId": 1,
+    "weaponTypeName": "迅刀"
+  },
+  "level": 90,
+  "chainList": [
+    {"name": "一链", "order": 1, "unlocked": true},
+    {"name": "二链", "order": 2, "unlocked": true},
+    {"name": "三链", "order": 3, "unlocked": false}
+  ],
+  "weaponData": {
+    "weapon": {
+      "weaponId": 2101,
+      "weaponName": "测试专武",
+      "weaponType": 1,
+      "weaponStarLevel": 5
+    },
+    "level": 90,
+    "resonLevel": 1
+  },
+  "phantomData": {
+    "cost": 12,
+    "equipPhantomList": [
+      {
+        "phantomProp": {
+          "phantomPropId": 1,
+          "name": "测试声骸",
+          "phantomId": 100,
+          "quality": 5,
+          "cost": 4,
+          "iconUrl": "https://example.invalid/echo.png"
+        },
+        "cost": 4,
+        "quality": 5,
+        "level": 25,
+        "fetterDetail": {"groupId": 1, "name": "测试合鸣", "num": 5},
+        "mainProps": [
+          {"attributeName": "暴击伤害", "attributeValue": "44%"},
+          {"attributeName": "攻击", "attributeValue": "100"}
+        ],
+        "subProps": [
+          {"attributeName": "暴击", "attributeValue": "10.5%"},
+          {"attributeName": "暴击伤害", "attributeValue": "21.0%"},
+          {"attributeName": "攻击%", "attributeValue": "11.6%"},
+          {"attributeName": "攻击", "attributeValue": "60"},
+          {"attributeName": "技能伤害加成", "attributeValue": "11.6%"}
+        ]
+      },
+      null
+    ]
+  },
+  "equipPhantomAddPropList": [
+    {"attributeName": "攻击%", "attributeValue": "10%"}
+  ],
+  "skillList": [
+    {
+      "skill": {"id": 1, "type": "常态攻击", "name": "普攻", "description": "", "iconUrl": ""},
+      "level": 10
+    },
+    {
+      "skill": {"id": 2, "type": "共鸣解放", "name": "解放", "description": "", "iconUrl": ""},
+      "level": 8
+    }
+  ],
+  "activeBranchId": 2,
+  "skillBranchList": [
+    {
+      "activePic": "",
+      "branchId": 2,
+      "branchName": "分支",
+      "desc": "",
+      "pic": "",
+      "skillIcon": ""
+    }
+  ],
+  "roleAttributeList": [
+    {"attributeName": "暴击", "attributeValue": "50%"}
+  ]
+}

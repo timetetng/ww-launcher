@@ -1,0 +1,27 @@
+{
+  "roleList": [
+    {
+      "roleId": 1603,
+      "level": 90,
+      "breach": 6,
+      "roleName": "测试角色",
+      "starLevel": 5,
+      "attributeId": 6,
+      "attributeName": "湮灭",
+      "weaponTypeId": 1,
+      "weaponTypeName": "迅刀",
+      "chainUnlockNum": 2
+    },
+    {
+      "roleId": 1102,
+      "level": 80,
+      "roleName": "另一角色",
+      "starLevel": 4,
+      "attributeId": 1,
+      "attributeName": "冷凝",
+      "weaponTypeId": 2
+    }
+  ],
+  "showRoleIdList": [1603, 1102],
+  "showToGuest": true
+}

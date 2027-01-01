@@ -1,0 +1,33 @@
+{
+  "isUnlock": true,
+  "seasonEndTime": 1768000000,
+  "difficultyList": [
+    {
+      "difficulty": 1,
+      "difficultyName": "稳定区",
+      "towerAreaList": [
+        {
+          "areaId": 1,
+          "areaName": "深塔一层",
+          "star": 9,
+          "maxStar": 9,
+          "floorList": [
+            {
+              "floor": 1,
+              "picUrl": "",
+              "star": 3,
+              "roleList": [
+                {"roleId": 1603, "iconUrl": "", "skillBranchIndex": 2}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "difficulty": 2,
+      "difficultyName": "深境区",
+      "towerAreaList": []
+    }
+  ]
+}

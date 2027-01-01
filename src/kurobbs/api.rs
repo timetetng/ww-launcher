@@ -4,6 +4,12 @@ use std::fmt;
 
 use serde_json::Value;
 
+use super::battle::{
+    BaseData, ChallengeReport, MatrixReport, RoleData, RoleDetail, SlashReport, TowerReport,
+    parse_base_data, parse_challenge_details, parse_matrix_detail, parse_matrix_index,
+    parse_role_data, parse_role_detail, parse_slash_detail, parse_slash_index, parse_tower_detail,
+    parse_tower_index,
+};
 use super::http::{HttpRequest, Transport};
 use super::model::{DailyData, GameRole};
 
@@ -15,6 +21,16 @@ pub const LOGIN_PATH: &str = "/user/loginForH5";
 pub const ROLE_LIST_PATH: &str = "/gamer/role/list";
 pub const REQUEST_TOKEN_PATH: &str = "/aki/roleBox/requestToken";
 pub const DAILY_PATH: &str = "/gamer/widget/game3/getData";
+pub const BASE_DATA_PATH: &str = "/aki/roleBox/akiBox/baseData";
+pub const ROLE_DATA_PATH: &str = "/aki/roleBox/akiBox/roleData";
+pub const ROLE_DETAIL_PATH: &str = "/aki/roleBox/akiBox/getRoleDetail";
+pub const TOWER_INDEX_PATH: &str = "/aki/roleBox/akiBox/towerIndex";
+pub const TOWER_DETAIL_PATH: &str = "/aki/roleBox/akiBox/towerDataDetail";
+pub const SLASH_INDEX_PATH: &str = "/aki/roleBox/akiBox/slashIndex";
+pub const SLASH_DETAIL_PATH: &str = "/aki/roleBox/akiBox/slashDetail";
+pub const MATRIX_INDEX_PATH: &str = "/aki/roleBox/akiBox/newTowerIndex";
+pub const MATRIX_DETAIL_PATH: &str = "/aki/roleBox/akiBox/newTowerDetail";
+pub const CHALLENGE_DETAIL_PATH: &str = "/aki/roleBox/akiBox/challengeDetails";
 
 pub const IOS_USER_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)  KuroGameBox/4.0.0";
 const DEFAULT_DEV_CODE: &str = "127.0.0.1, Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)  KuroGameBox/4.0.0";
@@ -212,6 +228,209 @@ impl<'a> KuroClient<'a> {
         Ok(envelope.data)
     }
 
+    pub fn fetch_base_data(
+        &self,
+        token: &str,
+        b_at: &mut String,
+        role_id: &str,
+        server_id: &str,
+    ) -> Result<BaseData, KuroError> {
+        let data =
+            self.fetch_game_value(BASE_DATA_PATH, token, b_at, role_id, server_id, Vec::new())?;
+        parse_base_data(&data)
+    }
+
+    pub fn fetch_role_data(
+        &self,
+        token: &str,
+        b_at: &mut String,
+        role_id: &str,
+        server_id: &str,
+    ) -> Result<RoleData, KuroError> {
+        let data =
+            self.fetch_game_value(ROLE_DATA_PATH, token, b_at, role_id, server_id, Vec::new())?;
+        parse_role_data(&data)
+    }
+
+    pub fn fetch_role_detail(
+        &self,
+        token: &str,
+        b_at: &mut String,
+        char_id: &str,
+        role_id: &str,
+        server_id: &str,
+    ) -> Result<RoleDetail, KuroError> {
+        let data = self.fetch_game_value(
+            ROLE_DETAIL_PATH,
+            token,
+            b_at,
+            role_id,
+            server_id,
+            vec![("channelId", "19"), ("countryCode", "1"), ("id", char_id)],
+        )?;
+        parse_role_detail(&data)
+    }
+
+    pub fn fetch_tower_index(
+        &self,
+        token: &str,
+        b_at: &mut String,
+        role_id: &str,
+        server_id: &str,
+    ) -> Result<TowerReport, KuroError> {
+        let data = self.fetch_game_value(
+            TOWER_INDEX_PATH,
+            token,
+            b_at,
+            role_id,
+            server_id,
+            Vec::new(),
+        )?;
+        parse_tower_index(&data)
+    }
+
+    pub fn fetch_tower_detail(
+        &self,
+        token: &str,
+        b_at: &mut String,
+        role_id: &str,
+        server_id: &str,
+    ) -> Result<TowerReport, KuroError> {
+        let data = self.fetch_game_value(
+            TOWER_DETAIL_PATH,
+            token,
+            b_at,
+            role_id,
+            server_id,
+            Vec::new(),
+        )?;
+        parse_tower_detail(&data)
+    }
+
+    pub fn fetch_slash_index(
+        &self,
+        token: &str,
+        b_at: &mut String,
+        role_id: &str,
+        server_id: &str,
+    ) -> Result<SlashReport, KuroError> {
+        let data = self.fetch_game_value(
+            SLASH_INDEX_PATH,
+            token,
+            b_at,
+            role_id,
+            server_id,
+            Vec::new(),
+        )?;
+        parse_slash_index(&data)
+    }
+
+    pub fn fetch_slash_detail(
+        &self,
+        token: &str,
+        b_at: &mut String,
+        role_id: &str,
+        server_id: &str,
+    ) -> Result<SlashReport, KuroError> {
+        let data = self.fetch_game_value(
+            SLASH_DETAIL_PATH,
+            token,
+            b_at,
+            role_id,
+            server_id,
+            Vec::new(),
+        )?;
+        parse_slash_detail(&data)
+    }
+
+    pub fn fetch_matrix_index(
+        &self,
+        token: &str,
+        b_at: &mut String,
+        role_id: &str,
+        server_id: &str,
+    ) -> Result<MatrixReport, KuroError> {
+        let data = self.fetch_game_value(
+            MATRIX_INDEX_PATH,
+            token,
+            b_at,
+            role_id,
+            server_id,
+            Vec::new(),
+        )?;
+        parse_matrix_index(&data)
+    }
+
+    pub fn fetch_matrix_detail(
+        &self,
+        token: &str,
+        b_at: &mut String,
+        role_id: &str,
+        server_id: &str,
+    ) -> Result<MatrixReport, KuroError> {
+        let data = self.fetch_game_value(
+            MATRIX_DETAIL_PATH,
+            token,
+            b_at,
+            role_id,
+            server_id,
+            Vec::new(),
+        )?;
+        parse_matrix_detail(&data)
+    }
+
+    pub fn fetch_challenge_details(
+        &self,
+        token: &str,
+        b_at: &mut String,
+        role_id: &str,
+        server_id: &str,
+    ) -> Result<ChallengeReport, KuroError> {
+        let data = self.fetch_game_value(
+            CHALLENGE_DETAIL_PATH,
+            token,
+            b_at,
+            role_id,
+            server_id,
+            Vec::new(),
+        )?;
+        parse_challenge_details(&data)
+    }
+
+    fn fetch_game_value(
+        &self,
+        path: &str,
+        token: &str,
+        b_at: &mut String,
+        role_id: &str,
+        server_id: &str,
+        extra: Vec<(&str, &str)>,
+    ) -> Result<Value, KuroError> {
+        if b_at.trim().is_empty() {
+            *b_at = self.request_b_at(token, role_id, server_id)?;
+        }
+        let request = |b_at_value: &str| -> Result<Value, KuroError> {
+            let mut form = vec![
+                ("gameId", "3"),
+                ("serverId", server_id),
+                ("roleId", role_id),
+            ];
+            form.extend(extra.iter().copied());
+            let headers = self.game_headers(token, b_at_value);
+            let body = self.post(path, headers, form)?;
+            let envelope = parse_envelope(&body)?;
+            Ok(envelope.data)
+        };
+        let first = request(b_at.as_str());
+        match first {
+            Err(KuroError::BatExpired) => {
+                *b_at = self.request_b_at(token, role_id, server_id)?;
+                request(b_at.as_str())
+            }
+            other => other,
+        }
+    }
+
     fn game_headers<'b>(&self, token: &'b str, b_at: &'b str) -> Vec<(&'static str, &'b str)> {
         vec![
             ("source", "ios"),
@@ -280,16 +499,14 @@ pub fn fetch_daily_with_refresh(
     role_id: &str,
     server_id: &str,
 ) -> Result<DailyData, KuroError> {
-    if b_at.trim().is_empty() {
-        *b_at = client.request_b_at(token, role_id, server_id)?;
-    }
-    let data = match client.fetch_daily_raw(token, b_at, role_id, server_id) {
-        Err(KuroError::BatExpired) => {
-            *b_at = client.request_b_at(token, role_id, server_id)?;
-            client.fetch_daily_raw(token, b_at, role_id, server_id)?
-        }
-        other => other?,
-    };
+    let data = client.fetch_game_value(
+        DAILY_PATH,
+        token,
+        b_at,
+        role_id,
+        server_id,
+        vec![("type", "2"), ("sizeType", "1")],
+    )?;
     parse_daily(&data)
 }
 
