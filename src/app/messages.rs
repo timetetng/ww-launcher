@@ -124,6 +124,25 @@ impl LauncherView {
                 self.refresh_clean(cx);
                 self.refresh_status(cx);
             }
+            UiMessage::Stats(snapshot) => {
+                self.stats_busy = false;
+                self.stats = Some(snapshot);
+                cx.notify();
+            }
+            UiMessage::KurobbsSync(result) => {
+                self.stats_sync_busy = false;
+                match result {
+                    Ok(()) => {
+                        self.push_log("kurobbs", "success", "库街区每日数据已同步");
+                        self.notify_ok("库街区每日数据已同步");
+                    }
+                    Err(error) => {
+                        self.push_log("kurobbs", "error", format!("同步库街区失败：{error}"));
+                        self.notify_error(format!("同步库街区失败：{error}"));
+                    }
+                }
+                self.refresh_stats(cx);
+            }
             UiMessage::RuntimeLog(line) => {
                 self.push_log("runtime", "info", line);
             }

@@ -49,6 +49,7 @@ impl LauncherView {
             (Page::Home, AppIcon::Home, "首页"),
             (Page::Install, AppIcon::Download, "安装引导"),
             (Page::Clean, AppIcon::Trash, "残留清理"),
+            (Page::Stats, AppIcon::Gauge, "数据统计"),
             (Page::Settings, AppIcon::Settings, "设置"),
         ];
         div()
@@ -433,6 +434,7 @@ impl LauncherView {
             Page::Home => self.render_home(t, cx).into_any_element(),
             Page::Install => self.render_install(t, cx).into_any_element(),
             Page::Clean => self.render_clean(t, cx).into_any_element(),
+            Page::Stats => self.render_stats(t, cx).into_any_element(),
             Page::Settings => self.render_settings(t, cx).into_any_element(),
         };
         div()

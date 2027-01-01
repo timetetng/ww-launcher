@@ -152,9 +152,18 @@ fn panel_button(
 
 mod activity;
 mod progress;
+mod stats_page;
 mod status;
 
-fn home_fact(t: Palette, label: &'static str, value: String, color: Hsla) -> gpui_kit::Div {
+pub(crate) use stats_page::StatsSnapshot;
+
+fn home_fact(
+    t: Palette,
+    label: impl Into<gpui_kit::SharedString>,
+    value: String,
+    color: Hsla,
+) -> gpui_kit::Div {
+    let label: gpui_kit::SharedString = label.into();
     div()
         .flex()
         .flex_row()
