@@ -35,6 +35,7 @@ pub(crate) enum Command {
     Config(ConfigCmd),
     Wallpaper(WallpaperCmd),
     Backend(BackendCmd),
+    Kurobbs(KurobbsCmd),
     Doctor,
     Paths { open: bool, target: Option<String> },
     SelfUpdate { check: bool },
@@ -91,6 +92,9 @@ impl Command {
             Self::Backend(BackendCmd::Config(BackendConfigCmd::Unset { .. })) => {
                 "backend.config.unset"
             }
+            Self::Kurobbs(KurobbsCmd::Login { .. }) => "kurobbs.login",
+            Self::Kurobbs(KurobbsCmd::Status) => "kurobbs.status",
+            Self::Kurobbs(KurobbsCmd::Daily) => "kurobbs.daily",
             Self::Doctor => "doctor",
             Self::Paths { .. } => "paths",
             Self::SelfUpdate { .. } => "self-update",
@@ -242,6 +246,13 @@ pub(crate) enum BackendConfigCmd {
     Get { key: String },
     Set { key: String, value: String },
     Unset { key: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum KurobbsCmd {
+    Login { token: Option<String> },
+    Status,
+    Daily,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

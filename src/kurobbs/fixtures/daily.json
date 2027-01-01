@@ -1,0 +1,77 @@
+{
+  "gameId": 3,
+  "userId": 100001,
+  "serverId": "76402e5b20be2c39f095a152090afddc",
+  "roleId": "100000001",
+  "roleName": "漂泊者",
+  "signInTxt": "已签到",
+  "hasSignIn": true,
+  "energyData": {
+    "name": "结晶波片",
+    "img": "https://example.invalid/energy.png",
+    "refreshTimeStamp": 1767225600,
+    "cur": 120,
+    "total": 240
+  },
+  "livenessData": {
+    "name": "活跃度",
+    "img": "https://example.invalid/liveness.png",
+    "cur": 60,
+    "total": 100
+  },
+  "storeEnergyData": {
+    "name": "结晶单质",
+    "img": "https://example.invalid/store.png",
+    "key": "store",
+    "value": "3/6",
+    "status": 1,
+    "cur": 3,
+    "total": 6,
+    "refreshTimeStamp": 1767225600,
+    "timePreDesc": "2天后刷新",
+    "expireTimeStamp": 1768000000
+  },
+  "battlePassData": [
+    {
+      "name": "先约电台",
+      "cur": 12,
+      "total": 30
+    }
+  ],
+  "towerData": {
+    "name": "逆境深塔",
+    "key": "tower",
+    "value": "24/30",
+    "status": 1,
+    "cur": 24,
+    "total": 30,
+    "refreshTimeStamp": 1767225600,
+    "timePreDesc": "3天后刷新",
+    "expireTimeStamp": 1768000000
+  },
+  "slashTowerData": {
+    "name": "冥歌海墟",
+    "cur": 9000,
+    "total": 12000,
+    "refreshTimeStamp": 1767225600
+  },
+  "weeklyData": {
+    "name": "周本",
+    "cur": 2,
+    "total": 3,
+    "refreshTimeStamp": 1767225600
+  },
+  "weeklyRougeData": {
+    "name": "千道门扉的异想",
+    "cur": 0,
+    "total": 1,
+    "refreshTimeStamp": 1767225600
+  },
+  "weeklyFrameData": {
+    "name": "周度游历",
+    "cur": 5,
+    "total": 10,
+    "refreshTimeStamp": 1767225600
+  },
+  "unknownExtra": "ignored"
+}

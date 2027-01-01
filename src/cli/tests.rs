@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
@@ -144,6 +145,12 @@ fn rejects_bad_arguments() {
         &["backend", "ping", "extra"],
         &["paths", "backend"],
         &["self-update", "--bad"],
+        &["kurobbs"],
+        &["kurobbs", "nope"],
+        &["kurobbs", "login", "--token"],
+        &["kurobbs", "login", "--bad"],
+        &["kurobbs", "status", "extra"],
+        &["kurobbs", "daily", "extra"],
     ];
     for case in cases {
         let error = parse_args(&args(case)).unwrap_err();
@@ -631,6 +638,76 @@ fn parses_new_commands_options_and_config_path() {
         parse_args(&args(&["self-update", "--check"])).unwrap(),
         Parsed::Run(test_global(None), Command::SelfUpdate { check: true })
     );
+    assert_eq!(
+        parse_args(&args(&["kurobbs", "status"])).unwrap(),
+        Parsed::Run(test_global(None), Command::Kurobbs(KurobbsCmd::Status))
+    );
+    assert_eq!(
+        parse_args(&args(&["kurobbs", "daily"])).unwrap(),
+        Parsed::Run(test_global(None), Command::Kurobbs(KurobbsCmd::Daily))
+    );
+    assert_eq!(
+        parse_args(&args(&["kurobbs", "login"])).unwrap(),
+        Parsed::Run(
+            test_global(None),
+            Command::Kurobbs(KurobbsCmd::Login { token: None })
+        )
+    );
+    assert_eq!(
+        parse_args(&args(&["kurobbs", "login", "--token", "abc"])).unwrap(),
+        Parsed::Run(
+            test_global(None),
+            Command::Kurobbs(KurobbsCmd::Login {
+                token: Some("abc".into()),
+            })
+        )
+    );
+}
+
+#[test]
+fn kurobbs_login_token_and_status_redact_secret() {
+    let dir = temp_path("kurobbs");
+    let config_path = dir.join("settings.json");
+    let global = test_global(Some(config_path));
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    {
+        let io = CliIo::new(true, &mut stdout, &mut stderr);
+        let saved = execute(
+            global.clone(),
+            Command::Kurobbs(KurobbsCmd::Login {
+                token: Some("very-secret-token".into()),
+            }),
+            &io,
+        )
+        .unwrap();
+        assert_eq!(saved["logged_in"], json!(true));
+        assert_eq!(saved["method"], json!("token"));
+        assert!(!saved.to_string().contains("very-secret-token"));
+
+        let status = execute(global.clone(), Command::Kurobbs(KurobbsCmd::Status), &io).unwrap();
+        assert_eq!(status["logged_in"], json!(true));
+        assert!(!status.to_string().contains("very-secret-token"));
+    }
+    let file = dir.join("kurobbs.json");
+    let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("very-secret-token"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn kurobbs_daily_without_login_is_runtime_error() {
+    let dir = temp_path("kurobbs-nologin");
+    let global = test_global(Some(dir.join("settings.json")));
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let io = CliIo::new(false, &mut stdout, &mut stderr);
+    let error = execute(global, Command::Kurobbs(KurobbsCmd::Daily), &io).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Runtime);
+    assert!(error.message.contains("尚未登录"));
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

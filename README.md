@@ -65,7 +65,7 @@ ww-launcher --json self-update --check
 ww-launcher --help
 ```
 
-默认输出人类可读文本；全局 `--json` 时 stdout 只输出单个 JSON，进度与日志以 JSON Lines 写入 stderr。退出码 `0` 为成功、`1` 为运行失败、`2` 为参数错误。全程非交互，破坏性操作需要 `--yes`；全局 `--game-dir PATH` 与 `--config PATH` 须写在子命令之前，分别覆盖本次游戏目录和启动器配置路径。长操作在前台可用 Ctrl-C 取消；壁纸 CLI 覆盖自定义路径或目录、来源切换与壁纸包管理，动画、模糊、调色等视觉效果只在 GUI 提供。
+默认输出人类可读文本；全局 `--json` 时 stdout 只输出单个 JSON，进度与日志以 JSON Lines 写入 stderr。退出码 `0` 为成功、`1` 为运行失败、`2` 为参数错误。除 `kurobbs login` 的网页登录流程需在浏览器操作并等待回调外全程非交互，破坏性操作需要 `--yes`；全局 `--game-dir PATH` 与 `--config PATH` 须写在子命令之前，分别覆盖本次游戏目录和启动器配置路径。长操作在前台可用 Ctrl-C 取消；壁纸 CLI 覆盖自定义路径或目录、来源切换与壁纸包管理，动画、模糊、调色等视觉效果只在 GUI 提供。
 
 完整命令、参数与 JSON 字段见 [`skills/ww-launcher/SKILL.md`](skills/ww-launcher/SKILL.md)。
 
