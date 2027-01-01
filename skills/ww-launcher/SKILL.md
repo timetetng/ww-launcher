@@ -61,13 +61,12 @@ config set <key> <value>
 config set k=v [k=v ...]
 config set --json '{"key": value}'
 config unset <key>
-config reset --yes [--keep a,b]
+config reset --yes [--keep <key>]...
 config fonts
 
 wallpaper status
 wallpaper set <path> [--kind file|directory]
-wallpaper use <key|path>
-wallpaper use --index N
+wallpaper use [<key|path>] [--index N]
 wallpaper source official|custom
 wallpaper remove --yes
 wallpaper pack status
@@ -165,13 +164,16 @@ ww-launcher --json config unset rotate_secs
 ww-launcher --json config list
 ```
 
-- 这是启动器 `settings.json`，不是 ww-manager 配置。
+- 这是启动器 `settings.json`，不是 ww-manager 配置；全局 `--config PATH` 可指定其他配置文件。
 - `config set` 按现有字段类型解析：布尔值支持 `true/false/1/0/yes/no/on/off`；数组可写逗号分隔或 JSON 数组。
 - 数值字段会被 `normalize()` 钳制到合法范围，输出返回实际写入值（如 `rotate_secs 999` 存入 `300`）。
 - 相互依赖的字段（`custom_wallpaper_kind`、`custom_wallpaper_path`、`wallpaper_source="custom"`）不能用 `config set` 单条凑出来，会被校验拒绝并提示改用 `wallpaper set`；拒绝时不修改配置文件。
+- `config set wallpaper <key>` 只接受 `wallpaper status` 的 `available_keys` 中的官方 key；自定义壁纸用 `wallpaper use custom:<路径>`。
+- `config set env_vars` 校验为 `KEY=VALUE` 列表（换行或 `;` 分隔，支持 `export ` 前缀，以 `#` 开头的行忽略）；`config set resolution` 接受空值或 `宽x高`（如 `1920x1080`，宽高必须大于 0）。无效值会被拒绝且不写入。
 - `config unset` 返回 `unset:true` 和恢复默认后的 `effective_value`。
 - `config set k=v k2=v2` 与 `config set --json '{...}'` 批量更新并统一校验，失败时不写入文件；成功返回 `updated`。单条 `config set <key> <value>` 返回 `key`、`value`、`path`。
-- `config set` 会校验 `env_vars`、`resolution` 格式与镜像 URL；`config reset --yes` 重置为默认并默认保留 `game_dir`，可用 `--keep a,b` 覆盖保留项；`config fonts` 列出系统字体。
+- `config reset --yes` 将配置恢复默认值；不加 `--keep` 时保留 `game_dir`（与 GUI 一致），`--keep <key>` 可重复（也支持逗号分隔）以保留列出的配置项。
+- `config fonts` 从 `fc-list` 列出本机可用字体族，用于选择 `ui_font`/`data_font`。
 
 ### 壁纸
 
@@ -189,10 +191,12 @@ ww-launcher --json wallpaper pack install
 ww-launcher --json wallpaper remove --yes
 ```
 
-- 只覆盖可配置部分：自定义壁纸路径/目录、当前选择、官方壁纸包安装/移除/状态。动画、模糊、调色、渲染等纯视觉效果不走 CLI。
-- `wallpaper set <path>` 与 `wallpaper use <path>` 都能直接填写本地图片或目录路径并立即设为当前背景（`~` 会展开，目录只读取第一层支持的图片）；`wallpaper use` 也接受 `custom:<路径>`、已配置池里的 key、`pack:ID` 或 `night/jade/amber`。`wallpaper use --index N` 按 `available_keys` 下标选择。
+- 只覆盖可配置部分：自定义壁纸路径/目录、当前选择、壁纸来源、官方壁纸包安装/移除/状态。动画、模糊、调色、渲染等纯视觉效果不走 CLI。
+- `wallpaper status` 含 `source`、`selected_key`、`custom`（`kind`/`path`/`image_count`/`images` 自定义图片池）、`pack` 和 `available_keys`。
+- `wallpaper set <path>` 与 `wallpaper use <path>` 都能直接填写本地图片或目录路径并立即设为当前背景（`~` 会展开，目录只读取第一层支持的图片）；`wallpaper use` 也接受 `custom:<路径>`、已配置池里的 key、`pack:ID` 或 `night/jade/amber`。`wallpaper use custom:<图片或目录路径>` 直接按 `wallpaper set` 的规则校验路径并切到自定义源。
+- `wallpaper use --index N` 按 `available_keys` 下标选择；`wallpaper use custom:<目录> --index N` 选择该目录自定义图片池中的第 N 张（从 0 开始）。
 - `available_keys` 与 GUI 当前可用池一致：未安装官方壁纸包时官方 key 是 `night/jade/amber`；安装壁纸包后只列出已安装的 `pack:<id>`，此时内置 key 会被 `wallpaper use` 拒绝；配置了自定义图片/目录时自定义 `custom:<路径>` 也会出现在池中。
-- `wallpaper source official|custom` 切换来源并保留自定义路径；`wallpaper remove --yes` 清空自定义壁纸设置并回退官方源（当前选择回落到官方池首项），不删除用户源文件；`wallpaper pack remove --yes` 才删除包文件。
+- `wallpaper source official|custom` 切换来源并保留自定义路径；切到 `custom` 前须已有有效的自定义壁纸配置，切到 `official` 使用已选官方 key。`wallpaper remove --yes` 清空自定义壁纸设置并回退官方源（当前选择回落到官方池首项），不删除用户源文件；`wallpaper pack remove --yes` 才删除包文件。
 
 ### 后端与调试
 
@@ -213,7 +217,7 @@ ww-launcher --json self-update --check
 ```
 
 - `backend version` 返回 ww-manager 的 `version`、`latest_version`、`update_available`；`backend ping` 检查后端是否响应并返回 `program`、`is_managed`、`response`；`backend update` 透传 ww-manager 更新结果，托管后端走 `managed::update`；`backend install` 安装启动器托管的 ww-manager。
-- `backend config` 读写 ww-manager 配置（`set` 的值按 JSON 解析，失败则作为字符串）；`backend doctor` 输出后端程序、托管路径、配置/游戏/壁纸/日志/检查点路径、`stderr_tail` 与后端错误。
+- `backend config` 读写 ww-manager 的用户级配置（不是启动器 `settings.json`；`list` 返回全部配置项及其生效值/来源，`set` 的值按 JSON 解析，失败则作为字符串，字段与校验以 ww-manager 为准）；`backend doctor` 输出后端程序、托管路径、配置/游戏/壁纸/日志/检查点路径、`stderr_tail` 与后端错误。
 - `doctor` 在 `backend doctor` 基础上附带 `environment`（版本/系统/架构/显示会话）、`tools`（curl/tar/sha512sum/sha256sum/xdg-open/python3/uv 是否在 PATH）和 `runtime`（proton/prefix/游戏路径与就绪状态）。
 - `paths` 返回 `config/settings/wallpaper/backend/game/log/checkpoint`；`paths --open [KEY]` 调用 `xdg-open` 打开对应目录或文件，`KEY` 缺省为 `config`。
 - `self-update --check` 请求 GitHub latest Release，返回 `current`、`latest`、`update_available`、`release_url`，不下载安装。
@@ -225,3 +229,4 @@ ww-launcher --json self-update --check
 - 后端启动失败：检查 `ww` 是否在 PATH，或用 `WW_LAUNCHER_WW=/path/to/ww`；用 `doctor` 或 `backend doctor` 查看程序路径、工具、运行时与日志尾部。
 - 长任务超时：CLI 本身会等到完成并在 stderr 持续输出进度/日志；执行环境有超时限制时用后台任务运行并读取 stderr，不要反复重发操作。
 - `wallpaper use` 拒绝内置 key：官方壁纸包已安装，用 `wallpaper status` 查看 `available_keys` 里的 `pack:<id>`（或直接给本地图片/目录路径切换为自定义壁纸）。
+- `wallpaper use custom:<路径>` 报错：检查路径存在且是支持的图片或包含受支持图片的目录；目录只读取顶层文件。

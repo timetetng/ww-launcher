@@ -50,16 +50,18 @@ install -Dm755 target/release/ww-launcher ~/.local/bin/ww-launcher
 
 ## 命令行模式
 
-`ww-launcher` 不带参数启动 GUI；带子命令时进入 CLI，不初始化窗口，无显示环境也能运行。CLI 与 GUI 共用业务逻辑，后端通过 `ww serve --stdio` 通信。
+`ww-launcher` 不带参数启动 GUI；带子命令时进入 CLI，不初始化窗口，无显示环境也能运行。CLI 与 GUI 共用业务逻辑，后端通过 `ww serve --stdio` 通信，覆盖启动、更新、运行环境、资源、清理、切服、配置、壁纸、后端管理与诊断、路径查看和启动器自更新等主要操作。
 
 ```bash
 ww-launcher status
 ww-launcher game launch --tier hd
 ww-launcher --json game update --check
+ww-launcher --json wallpaper use custom:$HOME/Pictures/wallpaper.png
+ww-launcher --json backend doctor
 ww-launcher --help
 ```
 
-默认输出人类可读文本；全局 `--json` 时 stdout 只输出单个 JSON，进度与日志写入 stderr。退出码 `0` 为成功、`1` 为运行失败、`2` 为参数错误。全程非交互，修改或破坏性操作需要 `--yes`；壁纸 CLI 仅覆盖设置与壁纸包，纯视觉效果只在 GUI 提供。
+默认输出人类可读文本；全局 `--json` 时 stdout 只输出单个 JSON，进度与日志写入 stderr。退出码 `0` 为成功、`1` 为运行失败、`2` 为参数错误。全程非交互，修改或破坏性操作需要 `--yes`；全局 `--game-dir PATH` 与 `--config PATH` 可覆盖本次游戏目录与启动器配置文件。长操作在前台可用 Ctrl-C 取消；壁纸 CLI 仅覆盖设置与壁纸包，纯视觉效果只在 GUI 提供。
 
 完整命令、参数与 JSON 字段见 [`skills/ww-launcher/SKILL.md`](skills/ww-launcher/SKILL.md)。
 
@@ -105,24 +107,38 @@ cargo test
 
 提交前确保 `cargo check` 无 warning、`cargo test` 通过。
 
+### 架构
+
+入口按参数分流：`src/main.rs` 无参数时初始化 GPUI 窗口；带子命令时进入 CLI，不初始化窗口。CLI 与 GUI 共用同一套业务和数据模型。
+
+- 界面层：`app/` 保存 `LauncherView` 状态、动作域与消息调度；`render.rs`、`home/`、`install.rs`、`settings/`、`clean.rs`、`modal/`、`onboarding/`、`about.rs` 负责页面与弹窗；`components.rs`、`icons.rs`、`theme.rs`、`motion.rs`、`bezier.rs` 提供组件、图标、配色和动效。
+- 命令行层：`cli/` 负责参数解析、命令分发、人类可读 / `--json` 输出与退出码（`args.rs`、`help.rs`、`commands/`、`tests.rs` 等子模块）。配置、壁纸、路径和待处理检查点命令直接读写本地文件；其余命令通过 `backend/` 调用 ww-manager 的 stdio 协议。
+- 共享业务层：`ops.rs` 放 CLI 与 GUI 共用的操作决策；`runtime/` 负责运行环境、游戏启动与日志；`wallpaper.rs`、`wallpaper_keys.rs` 负责壁纸包与自定义壁纸；`managed.rs` 负责受管 ww-manager 的安装与更新；`transfer.rs` 负责下载检查点与更新计划；`release.rs` 检查启动器新版本。
+- 数据层：`model/` 定义 `AppSettings`、协议数据结构、配置校验与持久化；`paths.rs`、`config_parse.rs` 处理路径与配置格式。设置默认位于 `~/.config/ww-launcher/settings.json`，可由 `WW_LAUNCHER_CONFIG` 或全局 `--config PATH` 覆盖；下载检查点位于设置文件同目录的 `download-checkpoint.json`。
+- 纯逻辑与工具：`format.rs`、`progress.rs`、`logging.rs`、`onboarding_state.rs` 抽出与 GPUI 无关的格式化、进度、日志和向导逻辑，便于单元测试。
+- 集成测试：`tests/` 通过 `CARGO_BIN_EXE_ww-launcher` 运行真实二进制，使用临时目录隔离配置、检查点、壁纸目录和 HOME，不启动后端或访问网络。
+
 ### 目录结构
 
 | 路径 | 职责 |
 | --- | --- |
-| `src/main.rs` | 入口：无参数启动窗口，带子命令进入 CLI |
-| `src/cli.rs` | CLI 参数解析、命令分发与输出 |
-| `src/ops.rs` | CLI 与 GUI 共用的业务操作 |
-| `src/app.rs` | 状态、UiMessage 通道与交互 |
-| `src/render.rs` | 页面 / 顶栏 / 侧边栏渲染 |
-| `src/settings.rs` | 设置页 |
+| `src/main.rs` / `src/lib.rs` | 入口：无参数启动窗口，带子命令进入 CLI；库导出 `backend`、`managed` |
+| `src/cli/` | CLI：手写参数解析（`args.rs`）、帮助（`help.rs`）、输出（`output.rs`）、按命令拆分的 `commands/` 与测试（`tests.rs`） |
+| `src/ops.rs` | CLI 与 GUI 共用的业务操作与壁纸 key 决策 |
+| `src/app/` | 状态类型、动作域（wallpaper/update/game/settings）、确认流程、消息与后台任务 |
+| `src/render.rs` / `src/home/` / `src/install.rs` / `src/clean.rs` | 主页面、首页状态/进度/活动、安装页与清理页渲染 |
+| `src/settings/` / `src/modal/` / `src/onboarding/` / `src/onboarding_state.rs` | 设置页（外观/运行环境/维护）、按功能拆分的弹窗、首次启动引导与纯状态逻辑 |
 | `src/about.rs` | 关于页与启动器更新检查 |
-| `src/backend.rs` | 与 ww-manager 的协议通信 |
-| `src/runtime.rs` | 运行环境安装与游戏启动 |
-| `src/wallpaper.rs` | 壁纸包、自定义壁纸与轮换 |
-| `src/model.rs` | 设置与协议数据结构 |
-| `src/theme.rs` | 配色与调色板提取 |
-| `src/motion.rs` | 页面切换与贝塞尔动效 |
+| `src/backend/` | 与 ww-manager 的协议通信客户端与事件解析（`protocol.rs`、测试） |
+| `src/managed.rs` | 受管 ww-manager / uv 的安装与更新 |
+| `src/runtime/` | 运行环境、Proton/前缀/进程与游戏启动、日志路径 |
+| `src/wallpaper.rs` / `src/wallpaper_keys.rs` | 壁纸包、自定义壁纸与轮换；可用壁纸 key 池 |
+| `src/transfer.rs` | 下载检查点与更新计划读取 |
+| `src/model/` | 设置与协议数据结构、配置校验与持久化 |
+| `src/theme.rs` / `src/motion.rs` / `src/bezier.rs` | 配色与调色板提取、页面切换与贝塞尔动效 |
 | `src/components.rs` / `src/icons.rs` | 基础组件与内嵌 SVG 图标 |
+| `src/format.rs` / `src/progress.rs` / `src/logging.rs` / `src/config_parse.rs` / `src/paths.rs` / `src/release.rs` | 无 GPUI 依赖的格式化、进度、日志、配置解析、路径与版本检查工具 |
+| `tests/` | 真实二进制 CLI 集成测试 |
 | `skills/ww-launcher/` | Agent skill（SKILL.md） |
 | `skills/install.sh` | Agent skill 安装脚本 |
 | `.claude-plugin/marketplace.json` | Claude Code 插件市场清单 |
