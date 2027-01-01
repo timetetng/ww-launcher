@@ -4,10 +4,10 @@ pub(crate) const HELP: &str = r#"ww-launcher - 鸣潮 · 潮汐驾驶台
   ww-launcher                              启动图形界面
   ww-launcher [--json] [--game-dir PATH] [--config PATH] <命令> [选项]
 
-全局选项（必须写在子命令之前）：
-  --json               stdout 只输出单个结构化 JSON；进度与日志以 JSON Lines 写入 stderr
-  --game-dir PATH      覆盖本次命令使用的游戏目录
-  --config PATH        覆盖本次命令读取的 settings.json 路径
+全局选项（--json 可放在任意位置；--game-dir 与 --config 必须写在子命令之前）：
+  --json               stdout 只输出单个结构化 JSON；进度与日志以 JSON Lines 写入 stderr；可放在任意位置
+  --game-dir PATH      覆盖本次命令使用的游戏目录；须写在子命令之前
+  --config PATH        覆盖本次命令读取的 settings.json 路径；须写在子命令之前
   -h, --help           显示帮助
   -V, --version        显示启动器版本
 
@@ -52,14 +52,14 @@ pub(crate) const HELP: &str = r#"ww-launcher - 鸣潮 · 潮汐驾驶台
   config set k=v [k=v ...]             批量设置并统一校验
   config set --json '{"key": value}'  用 JSON 对象批量设置
   config unset <key>
-  config reset --yes [--keep a,b]      重置为默认（默认保留 game_dir）
+  config reset --yes [--keep <key>]... 重置为默认（默认保留 game_dir；--keep 可重复）
   config fonts                         列出系统字体
 
 壁纸：
   wallpaper status                     查看壁纸池与 available_keys
   wallpaper set <图片或目录> [--kind file|directory]
-  wallpaper use <key|路径>             选择壁纸，支持 custom:<路径>、本地图片/目录、pack:ID、night/jade/amber
-  wallpaper use --index N              按 available_keys 下标选择
+  wallpaper use [<key|路径>] [--index N]
+                                       选择壁纸；--index 单独按 available_keys 下标，或配合 custom:<路径> 选择自定义池第 N 张
   wallpaper source official|custom     切换壁纸来源（保留自定义路径）
   wallpaper remove --yes
   wallpaper pack status

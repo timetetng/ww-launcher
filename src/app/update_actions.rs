@@ -1,5 +1,5 @@
-use super::*;
 use super::background::spawn_status;
+use super::*;
 
 impl LauncherView {
     pub fn plan_is_predownload(&self) -> bool {
@@ -59,7 +59,9 @@ impl LauncherView {
         dirty
     }
 
-    pub(super) fn active_resume_spec(&self) -> Option<(String, String, Option<String>, Option<String>, bool)> {
+    pub(super) fn active_resume_spec(
+        &self,
+    ) -> Option<(String, String, Option<String>, Option<String>, bool)> {
         if self.resume_busy
             && let Some(pending) = &self.pending_download
         {

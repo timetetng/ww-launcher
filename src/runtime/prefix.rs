@@ -384,7 +384,11 @@ pub(crate) fn init_prefix(
     Ok(())
 }
 
-pub(crate) fn verify_prefix(proton: &Path, prefix: &Path, log: &mut dyn FnMut(String)) -> Result<(), String> {
+pub(crate) fn verify_prefix(
+    proton: &Path,
+    prefix: &Path,
+    log: &mut dyn FnMut(String),
+) -> Result<(), String> {
     let mut missing = Vec::new();
     for (arch, dest) in [("x86_64-windows", "system32"), ("i386-windows", "syswow64")] {
         let dest_dir = prefix.join("drive_c/windows").join(dest);

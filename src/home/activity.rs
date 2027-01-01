@@ -1,7 +1,11 @@
 use super::*;
 
 impl LauncherView {
-    pub(super) fn render_home_activity(&self, t: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_home_activity(
+        &self,
+        t: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let running = self.activity_engaged();
         let status_label = if self.activity_error {
             "出错"

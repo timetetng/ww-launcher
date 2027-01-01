@@ -37,6 +37,19 @@ pub fn custom_wallpaper_keys(kind: Option<&str>, path: Option<&str>) -> Vec<Stri
         .collect()
 }
 
+pub fn source_wallpaper_keys(
+    source: &str,
+    custom_kind: Option<&str>,
+    custom_path: Option<&str>,
+    pack: &WallpaperPackStatus,
+) -> Vec<String> {
+    if source == "custom" {
+        custom_wallpaper_keys(custom_kind, custom_path)
+    } else {
+        available_wallpaper_keys(pack)
+    }
+}
+
 pub fn available_wallpaper_keys_for(
     source: &str,
     custom_kind: Option<&str>,

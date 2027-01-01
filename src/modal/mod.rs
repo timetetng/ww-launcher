@@ -8,11 +8,11 @@ use crate::app::{
     ConfirmAction, ConfirmDialog, FontTarget, LauncherView, MetaField, Modal, ProgressView,
     ToastKind, UpdateMirrorField,
 };
-use crate::model::LogLookup;
 use crate::components::{
     ButtonKind, card, hline, icon_button, progress_bar, segmented_option, small_button,
 };
 use crate::icons::{AppIcon, icon};
+use crate::model::LogLookup;
 use crate::model::format_bytes;
 use crate::motion;
 use crate::theme::Palette;
@@ -68,7 +68,9 @@ impl LauncherView {
             Modal::None => div().into_any_element(),
             Modal::Onboarding => self.render_onboarding(t, window, cx),
             Modal::Confirm(dialog) => self.render_modal_confirm(t, dialog, cx),
-            Modal::EditConfig { key, description } => self.render_modal_edit_config(t, key, description, cx),
+            Modal::EditConfig { key, description } => {
+                self.render_modal_edit_config(t, key, description, cx)
+            }
             Modal::EditGameDir => self.render_modal_edit_game_dir(t, cx),
             Modal::EditMeta(field) => self.render_modal_edit_meta(t, field, cx),
             Modal::Log(lookup) => self.render_modal_log(t, lookup, cx),

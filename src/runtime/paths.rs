@@ -201,5 +201,3 @@ pub fn status(settings: &AppSettings, game_dir: Option<&Path>) -> RuntimeStatus 
         game_exe_exists: game_dir.is_some_and(|dir| game_exe(dir).is_file()),
     }
 }
-
-

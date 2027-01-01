@@ -60,7 +60,11 @@ impl LauncherView {
         )
     }
 
-    pub(super) fn render_home_status(&self, t: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_home_status(
+        &self,
+        t: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let status = self.status.as_ref();
         let loading = status.is_none() && self.backend_error.is_none();
         let ok = status.is_some();

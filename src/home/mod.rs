@@ -7,9 +7,9 @@ use gpui_kit::{
 
 use crate::app::{LauncherView, LogTone, ProgressView, TIER_LABELS, data_font};
 use crate::components::{glass, progress_meter};
+use crate::format::{format_bytes, format_bytes_u64, format_eta, format_speed};
 use crate::icons::{AppIcon, icon};
 use crate::motion;
-use crate::format::{format_bytes, format_bytes_u64, format_eta, format_speed};
 use crate::theme::Palette;
 
 const RAIL_WIDTH: f32 = 356.0;

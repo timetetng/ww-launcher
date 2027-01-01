@@ -1,7 +1,12 @@
 use super::*;
 
 impl LauncherView {
-    pub(super) fn render_modal_log(&self, t: Palette, lookup: &LogLookup, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    pub(super) fn render_modal_log(
+        &self,
+        t: Palette,
+        lookup: &LogLookup,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let url = lookup.url.clone().unwrap_or_default();
         let reason = match lookup.reason.as_deref() {
             Some("log_missing") => "未找到 game.log，请先启动一次游戏。".to_string(),
@@ -59,9 +64,7 @@ impl LauncherView {
                             t,
                             false,
                             cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                    url.clone(),
-                                ));
+                                cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
                                 this.notify_ok("已复制日志链接");
                                 cx.notify();
                             }),
@@ -79,8 +82,12 @@ impl LauncherView {
             .into_any_element()
     }
 
-    pub(super) fn render_modal_wallpaper_path(&self, t: Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-card(t)
+    pub(super) fn render_modal_wallpaper_path(
+        &self,
+        t: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        card(t)
         .w(px(560.))
         .bg(t.panel_strong)
         .p(px(24.))

@@ -1,7 +1,12 @@
 use super::*;
 
 impl LauncherView {
-    pub(super) fn render_modal_confirm(&self, t: Palette, dialog: &ConfirmDialog, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    pub(super) fn render_modal_confirm(
+        &self,
+        t: Palette,
+        dialog: &ConfirmDialog,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let dialog = dialog.clone();
         let action = dialog.action.clone();
         let title = dialog.title.clone();
@@ -132,7 +137,13 @@ impl LauncherView {
             .into_any_element()
     }
 
-    pub(super) fn render_modal_edit_config(&self, t: Palette, key: &String, description: &String, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    pub(super) fn render_modal_edit_config(
+        &self,
+        t: Palette,
+        key: &String,
+        description: &String,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let key = key.clone();
         let key_for_save = key.clone();
         let description = description.clone();
@@ -207,8 +218,12 @@ impl LauncherView {
             .into_any_element()
     }
 
-    pub(super) fn render_modal_edit_game_dir(&self, t: Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-card(t)
+    pub(super) fn render_modal_edit_game_dir(
+        &self,
+        t: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        card(t)
         .w(px(480.))
         .bg(t.panel_strong)
         .p(px(24.))
@@ -267,7 +282,12 @@ card(t)
         .into_any_element()
     }
 
-    pub(super) fn render_modal_edit_meta(&self, t: Palette, field: &MetaField, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    pub(super) fn render_modal_edit_meta(
+        &self,
+        t: Palette,
+        field: &MetaField,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let field = *field;
         card(t)
             .w(px(500.))

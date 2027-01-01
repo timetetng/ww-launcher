@@ -1,6 +1,6 @@
 use std::fs;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use ww_launcher::backend::BackendError;
 
 use super::super::output::CliIo;
@@ -14,7 +14,11 @@ use crate::model::{LogLookup, RealStatus, ResourceTier, UpdateCheck};
 use crate::ops;
 use crate::runtime;
 
-pub(crate) fn execute_game(global: &Global, command: GameCmd, io: &CliIo<'_>) -> Result<Value, CliError> {
+pub(crate) fn execute_game(
+    global: &Global,
+    command: GameCmd,
+    io: &CliIo<'_>,
+) -> Result<Value, CliError> {
     match command {
         GameCmd::Launch { tier } => {
             let settings = load_settings(global);

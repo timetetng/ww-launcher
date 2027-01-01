@@ -1,5 +1,5 @@
-use super::*;
 use super::background::spawn_config;
+use super::*;
 
 impl LauncherView {
     pub fn refresh_config(&mut self, cx: &mut Context<Self>) {

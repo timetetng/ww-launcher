@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use ww_launcher::backend::{BackendClient, BackendConfig, BackendError, BackendEvent};
 
 use super::output::CliIo;

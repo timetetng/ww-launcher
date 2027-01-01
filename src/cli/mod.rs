@@ -7,14 +7,14 @@ pub(crate) mod commands;
 pub(crate) mod help;
 pub(crate) mod output;
 pub(crate) mod support;
-pub(crate) mod types;
 #[cfg(test)]
 mod tests;
+pub(crate) mod types;
 
 use args::parse_args;
 use commands::execute;
 use help::HELP;
-use output::{emit_error, emit_success, success_json, CliIo};
+use output::{CliIo, emit_error, emit_success, success_json};
 use types::Parsed;
 
 pub fn run(args: Vec<String>) -> u8 {

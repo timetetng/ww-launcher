@@ -1,10 +1,10 @@
 use std::path::Path;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use ww_launcher::managed;
 
-use super::super::output::CliIo;
 use super::super::commands::diagnostics::execute_backend_doctor;
+use super::super::output::CliIo;
 use super::super::support::{
     CancelToken, backend_error, configured_game_dir, load_settings, parse_backend_config_value,
     require_yes, run_backend_op, spawn_backend,

@@ -166,7 +166,11 @@ pub(crate) fn unexpected(token: &str) -> CliError {
     }
 }
 
-pub(crate) fn take_value(tokens: &[String], index: &mut usize, flag: &str) -> Result<String, CliError> {
+pub(crate) fn take_value(
+    tokens: &[String],
+    index: &mut usize,
+    flag: &str,
+) -> Result<String, CliError> {
     *index += 1;
     let value = tokens
         .get(*index)

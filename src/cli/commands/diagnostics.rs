@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use ww_launcher::managed;
 
 use super::super::support::{
@@ -25,7 +25,6 @@ fn executable_in_path(name: &str) -> bool {
     };
     std::env::split_paths(&paths).any(|dir| is_executable_file(&dir.join(name)))
 }
-
 
 pub(crate) fn execute_doctor(global: &Global) -> Result<Value, CliError> {
     let mut data = execute_backend_doctor(global)?;
@@ -94,7 +93,11 @@ pub(crate) fn execute_backend_doctor(global: &Global) -> Result<Value, CliError>
     }))
 }
 
-pub(crate) fn execute_paths(global: &Global, open: bool, target: Option<&str>) -> Result<Value, CliError> {
+pub(crate) fn execute_paths(
+    global: &Global,
+    open: bool,
+    target: Option<&str>,
+) -> Result<Value, CliError> {
     let settings = load_settings(global);
     let settings_path = global.settings_path();
     let config_dir = settings_path
@@ -151,4 +154,3 @@ pub(crate) fn execute_self_update() -> Result<Value, CliError> {
         "release_url": release::RELEASES_URL,
     }))
 }
-

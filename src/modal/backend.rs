@@ -1,7 +1,11 @@
 use super::*;
 
 impl LauncherView {
-    pub(super) fn render_modal_backend(&self, t: Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    pub(super) fn render_modal_backend(
+        &self,
+        t: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let installed = self.backend.is_some();
         let connected = self.status.is_some();
         let busy = self.tool_updating;
@@ -50,8 +54,7 @@ impl LauncherView {
             "正在读取…".to_string()
         };
         let program = BackendConfig::default().program;
-        let managed_backend =
-            ww_launcher::managed::is_managed(std::path::Path::new(&program));
+        let managed_backend = ww_launcher::managed::is_managed(std::path::Path::new(&program));
         let game_dir = self
             .status
             .as_ref()
@@ -106,15 +109,15 @@ impl LauncherView {
                     .flex()
                     .flex_row()
                     .gap(px(10.))
-                    .child(backend_fact(t, "最新版本", latest.clone(), update_available))
+                    .child(backend_fact(
+                        t,
+                        "最新版本",
+                        latest.clone(),
+                        update_available,
+                    ))
                     .child(backend_fact(t, "后端命令", program, false)),
             )
-            .child(backend_fact(
-                t,
-                "游戏目录",
-                game_dir,
-                false,
-            ))
+            .child(backend_fact(t, "游戏目录", game_dir, false))
             .when_some(error, |dialog, error| {
                 dialog.child(
                     div()
@@ -220,7 +223,12 @@ impl LauncherView {
             .into_any_element()
     }
 
-    pub(super) fn render_modal_edit_update_mirror(&self, t: Palette, field: &UpdateMirrorField, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    pub(super) fn render_modal_edit_update_mirror(
+        &self,
+        t: Palette,
+        field: &UpdateMirrorField,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let field = *field;
         let (title, description) = match field {
             crate::app::UpdateMirrorField::Github => (
@@ -261,7 +269,11 @@ impl LauncherView {
                     .border_color(t.border)
                     .px(px(10.))
                     .py(px(6.))
-                    .child(Input::new(&self.text_input).id("update-mirror-input").w_full()),
+                    .child(
+                        Input::new(&self.text_input)
+                            .id("update-mirror-input")
+                            .w_full(),
+                    ),
             )
             .child(
                 div()

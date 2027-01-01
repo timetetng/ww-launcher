@@ -40,12 +40,20 @@ mod tests {
         let inner = BEZIER_CHART - 2.0 * BEZIER_PAD;
         assert_eq!(
             bezier_chart_point(0.0, 0.0, BEZIER_CHART, BEZIER_CHART),
-            (BEZIER_PAD, BEZIER_PAD + (1.0 - (0.0 - BEZIER_Y_MIN) / (BEZIER_Y_MAX - BEZIER_Y_MIN)) * inner)
+            (
+                BEZIER_PAD,
+                BEZIER_PAD + (1.0 - (0.0 - BEZIER_Y_MIN) / (BEZIER_Y_MAX - BEZIER_Y_MIN)) * inner
+            )
         );
         let (x, y) = bezier_values_at(BEZIER_PAD, BEZIER_PAD, BEZIER_CHART, BEZIER_CHART);
         assert!((x - 0.0).abs() < 1e-6);
         assert!((y - BEZIER_Y_MAX).abs() < 1e-6);
-        let mid = bezier_values_at(BEZIER_CHART / 2.0, BEZIER_CHART / 2.0, BEZIER_CHART, BEZIER_CHART);
+        let mid = bezier_values_at(
+            BEZIER_CHART / 2.0,
+            BEZIER_CHART / 2.0,
+            BEZIER_CHART,
+            BEZIER_CHART,
+        );
         assert!((mid.0 - 0.5).abs() < 0.05);
         let handles = bezier_handle_positions([0.22, 1.0, 0.36, 1.0]);
         assert_eq!(handles.len(), 2);

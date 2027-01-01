@@ -195,7 +195,7 @@ impl AppSettings {
         }
         if let Some(key) = self.wallpaper.clone() {
             let pack = crate::wallpaper::status();
-            let available = crate::wallpaper_keys::available_wallpaper_keys_for(
+            let available = crate::wallpaper_keys::source_wallpaper_keys(
                 &self.wallpaper_source,
                 self.custom_wallpaper_kind.as_deref(),
                 self.custom_wallpaper_path.as_deref(),
@@ -497,8 +497,6 @@ pub fn load_system_fonts() -> Vec<String> {
     }
     families.into_iter().collect()
 }
-
-
 
 pub fn edit_value(value: &Value) -> String {
     match value {

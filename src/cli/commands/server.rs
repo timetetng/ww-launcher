@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::super::output::CliIo;
 use super::super::support::{
@@ -8,7 +8,11 @@ use super::super::support::{
 use super::super::types::{CliError, Global, ServerCmd};
 use crate::model;
 
-pub(crate) fn execute_server(global: &Global, command: ServerCmd, io: &CliIo<'_>) -> Result<Value, CliError> {
+pub(crate) fn execute_server(
+    global: &Global,
+    command: ServerCmd,
+    io: &CliIo<'_>,
+) -> Result<Value, CliError> {
     match command {
         ServerCmd::List => Ok(json!({
             "servers": model::SERVERS.iter().map(|server| json!({
@@ -37,4 +41,3 @@ pub(crate) fn execute_server(global: &Global, command: ServerCmd, io: &CliIo<'_>
         }
     }
 }
-

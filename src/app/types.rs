@@ -354,4 +354,3 @@ pub struct LauncherView {
     pub toast_seq: u64,
     pub confirm_remember: bool,
 }
-

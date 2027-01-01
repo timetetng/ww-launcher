@@ -168,7 +168,7 @@ ww-launcher --json config list
 - `config set` 按现有字段类型解析：布尔值支持 `true/false/1/0/yes/no/on/off`；数组可写逗号分隔或 JSON 数组。
 - 数值字段会被 `normalize()` 钳制到合法范围，输出返回实际写入值（如 `rotate_secs 999` 存入 `300`）。
 - 相互依赖的字段（`custom_wallpaper_kind`、`custom_wallpaper_path`、`wallpaper_source="custom"`）不能用 `config set` 单条凑出来，会被校验拒绝并提示改用 `wallpaper set`；拒绝时不修改配置文件。
-- `config set wallpaper <key>` 只接受 `wallpaper status` 的 `available_keys` 中的官方 key；自定义壁纸用 `wallpaper use custom:<路径>`。
+- `config set wallpaper <key>` 只接受当前 `wallpaper_source` 对应池子的有效 key：`official` 只接受官方 key（未安装壁纸包时 `night/jade/amber`，安装后为 `pack:<id>`），`custom` 只接受当前自定义图片池的 `custom:<路径>`；不匹配或非法值会报错且不修改配置。切换来源或自定义壁纸优先用 `wallpaper set` / `wallpaper use` / `wallpaper source`。
 - `config set env_vars` 校验为 `KEY=VALUE` 列表（换行或 `;` 分隔，支持 `export ` 前缀，以 `#` 开头的行忽略）；`config set resolution` 接受空值或 `宽x高`（如 `1920x1080`，宽高必须大于 0）。无效值会被拒绝且不写入。
 - `config unset` 返回 `unset:true` 和恢复默认后的 `effective_value`。
 - `config set k=v k2=v2` 与 `config set --json '{...}'` 批量更新并统一校验，失败时不写入文件；成功返回 `updated`。单条 `config set <key> <value>` 返回 `key`、`value`、`path`。

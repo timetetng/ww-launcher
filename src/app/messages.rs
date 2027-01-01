@@ -1,5 +1,5 @@
-use super::*;
 use super::background::spawn_game_log_tail;
+use super::*;
 
 impl LauncherView {
     pub fn apply_ui_message(&mut self, message: UiMessage, cx: &mut Context<Self>) {

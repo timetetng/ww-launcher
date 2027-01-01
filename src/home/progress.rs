@@ -224,7 +224,11 @@ impl LauncherView {
             })
     }
 
-    pub(super) fn render_home_resume(&self, t: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_home_resume(
+        &self,
+        t: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let Some(pending) = &self.pending_download else {
             return div();
         };

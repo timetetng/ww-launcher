@@ -8,12 +8,11 @@ use ww_launcher::managed;
 
 use gpui_kit::Window;
 
-use crate::app::{LauncherView, Modal, Page, UiMessage};
 use super::paths::{
     default_game_dir_path, home_dir, resolved_game_dir, ww_manager_recorded_game_dir,
 };
+use crate::app::{LauncherView, Modal, Page, UiMessage};
 use crate::wallpaper;
-
 
 pub(crate) use crate::onboarding_state::{OnboardingBranch, OnboardingState};
 

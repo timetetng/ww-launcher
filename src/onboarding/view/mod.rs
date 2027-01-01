@@ -7,11 +7,11 @@ use gpui_kit::{ClickEvent, FontWeight, Hsla, ObjectFit, Window, div, img, px};
 use ww_launcher::backend::BackendConfig;
 use ww_launcher::managed;
 
+use super::paths::resolved_game_dir;
 use crate::app::{LauncherView, ProgressView};
 use crate::components::{ButtonKind, card, hline, progress_bar, segmented_option, small_button};
 use crate::icons::{AppIcon, icon};
 use crate::model::format_bytes;
-use super::paths::resolved_game_dir;
 use crate::ops;
 use crate::theme::{Palette, parse_hex_color};
 use crate::wallpaper;
@@ -23,7 +23,6 @@ fn rgb_hsla(rgb: [u8; 3]) -> Hsla {
         ((rgb[0] as u32) << 24) | ((rgb[1] as u32) << 16) | ((rgb[2] as u32) << 8) | 0xFF,
     ))
 }
-
 
 fn step_chip(
     t: Palette,

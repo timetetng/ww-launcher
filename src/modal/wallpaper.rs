@@ -1,7 +1,11 @@
 use super::*;
 
 impl LauncherView {
-    pub(super) fn render_modal_wallpaper(&self, t: Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    pub(super) fn render_modal_wallpaper(
+        &self,
+        t: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let pack = &self.wallpaper_pack;
         let installed = pack.installed_count;
         let total = pack.total_count;
@@ -15,8 +19,10 @@ impl LauncherView {
         let custom_kind = self.settings.custom_wallpaper_kind.as_deref();
         let custom_path = self.settings.custom_wallpaper_path.clone();
         let custom_count = self.custom_images.len();
-        let progress_view = self.wallpaper_progress.as_ref().map(|progress| {
-            ProgressView {
+        let progress_view = self
+            .wallpaper_progress
+            .as_ref()
+            .map(|progress| ProgressView {
                 kind: None,
                 label: if progress.file.is_empty() {
                     format!(
@@ -30,8 +36,7 @@ impl LauncherView {
                     )
                 },
                 completed: progress.completed_bytes as f64,
-                total: (progress.total_bytes > 0)
-                    .then_some(progress.total_bytes as f64),
+                total: (progress.total_bytes > 0).then_some(progress.total_bytes as f64),
                 speed: None,
                 seq: 0,
                 file: if progress.file.is_empty() {
@@ -41,8 +46,7 @@ impl LauncherView {
                 },
                 action: None,
                 downloading: None,
-            }
-        });
+            });
         let fetch_label = if busy {
             "正在拉取…".to_string()
         } else if complete {

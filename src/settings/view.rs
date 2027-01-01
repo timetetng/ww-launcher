@@ -64,7 +64,11 @@ impl LauncherView {
             .child(self.render_settings_tab_content(t, cx))
     }
 
-    pub(super) fn render_settings_tab_content(&self, t: Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_settings_tab_content(
+        &self,
+        t: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let animate = self.settings.tab_animation && !self.settings.reduce_motion;
         let current = self.render_settings_tab(self.settings_tab, t, cx);
         let seq = self.settings_tab_anim_seq;
@@ -137,7 +141,11 @@ impl LauncherView {
         }
     }
 
-    pub(super) fn render_bezier_editor(&self, t: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_bezier_editor(
+        &self,
+        t: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let points = motion::curve_points(
             &self.settings.tab_animation_curve,
             self.settings.tab_animation_bezier,

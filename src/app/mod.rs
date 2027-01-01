@@ -174,7 +174,6 @@ mod wallpaper_actions;
 
 pub use types::*;
 
-
 fn manifest_asset_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets")
 }
@@ -203,6 +202,20 @@ pub fn asset(relative: &str) -> PathBuf {
     root.join(relative)
 }
 
+fn shuffle(order: &mut [usize]) {
+    let mut seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9E37_79B9_7F4A_7C15);
+    for i in (1..order.len()).rev() {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let j = (seed % (i as u64 + 1)) as usize;
+        order.swap(i, j);
+    }
+}
+
 #[cfg(test)]
 mod asset_tests {
     use super::*;
@@ -221,19 +234,5 @@ mod asset_tests {
         fs::write(installed.join("wallpapers/night.png"), b"png").unwrap();
         assert_eq!(asset_root_for_exe(&exe, &manifest_asset_root()), installed);
         fs::remove_dir_all(&dir).unwrap();
-    }
-}
-
-fn shuffle(order: &mut [usize]) {
-    let mut seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0x9E37_79B9_7F4A_7C15);
-    for i in (1..order.len()).rev() {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        let j = (seed % (i as u64 + 1)) as usize;
-        order.swap(i, j);
     }
 }

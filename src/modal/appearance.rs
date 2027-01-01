@@ -1,8 +1,12 @@
 use super::*;
 
 impl LauncherView {
-    pub(super) fn render_modal_edit_theme_color(&self, t: Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-card(t)
+    pub(super) fn render_modal_edit_theme_color(
+        &self,
+        t: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        card(t)
         .w(px(460.))
         .bg(t.panel_strong)
         .p(px(24.))
@@ -64,7 +68,12 @@ card(t)
         .into_any_element()
     }
 
-    pub(super) fn render_modal_font_picker(&self, t: Palette, target: &FontTarget, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    pub(super) fn render_modal_font_picker(
+        &self,
+        t: Palette,
+        target: &FontTarget,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let target = *target;
         let current = match target {
             crate::app::FontTarget::Ui => self.settings.ui_font.clone(),
@@ -134,7 +143,11 @@ card(t)
                             .text_color(t.text_muted)
                             .child("搜索字体"),
                     )
-                    .child(Input::new(&self.font_search).id("font-picker-search").w_full()),
+                    .child(
+                        Input::new(&self.font_search)
+                            .id("font-picker-search")
+                            .w_full(),
+                    ),
             )
             .child(
                 div()
@@ -159,7 +172,9 @@ card(t)
                             .justify_between()
                             .gap(px(10.))
                             .when(selected, |row| row.bg(t.selected))
-                            .when(!selected, |row| row.hover(move |style| style.bg(t.row_hover)))
+                            .when(!selected, |row| {
+                                row.hover(move |style| style.bg(t.row_hover))
+                            })
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.select_font(target, font_for_click.clone(), cx);

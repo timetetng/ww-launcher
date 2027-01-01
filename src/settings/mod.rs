@@ -6,16 +6,16 @@ use gpui_kit::{
 };
 
 use crate::app::{FontTarget, LauncherView, MetaField, Page, SettingsTab};
+use crate::bezier::{
+    BEZIER_CHART, BEZIER_PAD, BEZIER_Y_MIN, bezier_chart_point, bezier_handle_positions,
+    bezier_values_at,
+};
 use crate::components::{
     ButtonKind, card, hline, icon_button, icon_text_button, paint_polyline, section_title,
     segmented_option, small_button, soft_card, tag, toggle_switch,
 };
 use crate::icons::{AppIcon, icon};
 use crate::model::settings_path;
-use crate::bezier::{
-    BEZIER_CHART, BEZIER_PAD, BEZIER_Y_MIN, bezier_chart_point, bezier_handle_positions,
-    bezier_values_at,
-};
 use crate::motion;
 use crate::theme::{Palette, parse_hex_color};
 

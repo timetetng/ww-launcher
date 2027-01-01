@@ -3,8 +3,8 @@ mod common;
 use std::fs;
 
 use common::{
-    TestEnv, assert_code, assert_runtime_error, assert_success, assert_usage_error, json_strings,
-    text,
+    TestEnv, assert_code, assert_runtime_error, assert_success, assert_usage_error, canonical,
+    json_strings, text,
 };
 use serde_json::Value;
 
@@ -167,6 +167,78 @@ fn config_batch_json_validation_and_atomicity() {
     let (value, output) = env.run_json(&["--json", "config", "get", "wave_motion"]);
     assert_code(&output, 0);
     assert_eq!(value["data"]["value"], Value::Bool(false));
+}
+
+#[test]
+fn config_set_wallpaper_respects_current_source_pool() {
+    let env = TestEnv::new("config-wallpaper-source");
+    let pictures = env.root.join("pictures");
+    fs::create_dir_all(&pictures).unwrap();
+    let first = pictures.join("one.png");
+    let second = pictures.join("two.png");
+    fs::write(&first, b"x").unwrap();
+    fs::write(&second, b"x").unwrap();
+    let outside = env.root.join("outside.png");
+    fs::write(&outside, b"x").unwrap();
+    let first_key = format!("custom:{}", canonical(&first).display());
+    let second_key = format!("custom:{}", canonical(&second).display());
+    let outside_key = format!("custom:{}", canonical(&outside).display());
+
+    let args = ["--json", "config", "set", "wallpaper", first_key.as_str()];
+    let (value, output) = env.run_json(&args);
+    assert_code(&output, 1);
+    assert_runtime_error(&value, "config.set");
+    assert!(value["error"].as_str().unwrap().contains("wallpaper"));
+    assert!(!env.config.exists());
+
+    let (value, output) = env.run_json(&["--json", "config", "set", "wallpaper", "night"]);
+    assert_code(&output, 0);
+    assert_success(&value, "config.set");
+    assert_eq!(value["data"]["value"], Value::String("night".into()));
+    let before = fs::read_to_string(&env.config).unwrap();
+
+    for invalid in [first_key.clone(), "pack:missing".to_string()] {
+        let (value, output) =
+            env.run_json(&["--json", "config", "set", "wallpaper", invalid.as_str()]);
+        assert_code(&output, 1);
+        assert_runtime_error(&value, "config.set");
+        assert!(value["error"].as_str().unwrap().contains("wallpaper"));
+        assert_eq!(fs::read_to_string(&env.config).unwrap(), before);
+    }
+
+    let (value, output) = env.run_json(&[
+        "--json",
+        "wallpaper",
+        "set",
+        pictures.to_str().unwrap(),
+        "--kind",
+        "directory",
+    ]);
+    assert_code(&output, 0);
+    assert_success(&value, "wallpaper.set");
+    let before = fs::read_to_string(&env.config).unwrap();
+
+    let (value, output) = env.run_json(&["--json", "config", "set", "wallpaper", "night"]);
+    assert_code(&output, 1);
+    assert_runtime_error(&value, "config.set");
+    assert!(value["error"].as_str().unwrap().contains("wallpaper"));
+    assert_eq!(fs::read_to_string(&env.config).unwrap(), before);
+
+    let (value, output) =
+        env.run_json(&["--json", "config", "set", "wallpaper", second_key.as_str()]);
+    assert_code(&output, 0);
+    assert_success(&value, "config.set");
+    assert_eq!(value["data"]["value"], Value::String(second_key.clone()));
+    let stored: Value = serde_json::from_str(&fs::read_to_string(&env.config).unwrap()).unwrap();
+    assert_eq!(stored["wallpaper"], Value::String(second_key));
+
+    let before = fs::read_to_string(&env.config).unwrap();
+    let (value, output) =
+        env.run_json(&["--json", "config", "set", "wallpaper", outside_key.as_str()]);
+    assert_code(&output, 1);
+    assert_runtime_error(&value, "config.set");
+    assert!(value["error"].as_str().unwrap().contains("wallpaper"));
+    assert_eq!(fs::read_to_string(&env.config).unwrap(), before);
 }
 
 #[test]

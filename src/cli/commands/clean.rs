@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::super::output::CliIo;
 use super::super::support::{
@@ -9,7 +9,11 @@ use super::super::types::{CleanCmd, CliError, Global};
 use crate::model;
 use crate::ops;
 
-pub(crate) fn execute_clean(global: &Global, command: CleanCmd, io: &CliIo<'_>) -> Result<Value, CliError> {
+pub(crate) fn execute_clean(
+    global: &Global,
+    command: CleanCmd,
+    io: &CliIo<'_>,
+) -> Result<Value, CliError> {
     if let CleanCmd::Delete { yes: false, .. } = &command {
         require_yes(false, "清理删除")?;
     }
@@ -35,4 +39,3 @@ pub(crate) fn execute_clean(global: &Global, command: CleanCmd, io: &CliIo<'_>) 
         }
     }
 }
-
