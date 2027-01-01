@@ -502,6 +502,31 @@ pub fn setup_linux(
     })
 }
 
+pub(crate) fn read_game_version_from_state(game_dir: &Path) -> Option<String> {
+    let candidates = [
+        game_dir.join(".ww_manager/state.json"),
+        game_dir.join("wwm_resource_state.json"),
+    ];
+    for path in candidates {
+        let Ok(text) = fs::read_to_string(path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        let version = value
+            .get("game_version")
+            .or_else(|| value.get("gameVersion"))
+            .or_else(|| value.get("version"))
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty());
+        if let Some(version) = version {
+            return Some(version.to_string());
+        }
+    }
+    None
+}
+
 pub(crate) fn read_tier_from_state(game_dir: &Path) -> Option<String> {
     let candidates = [
         game_dir.join(".ww_manager/state.json"),

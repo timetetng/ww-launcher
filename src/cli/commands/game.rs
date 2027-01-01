@@ -40,13 +40,18 @@ pub(crate) fn execute_game(
                 None
             };
             let game_dir = resolve_game_dir(&settings, global, client.as_ref())?;
+            let status = client.as_ref().and_then(|client| {
+                client
+                    .status(Some(&game_dir))
+                    .ok()
+                    .and_then(|value| RealStatus::from_value(&value).ok())
+            });
+            let game_version = status
+                .as_ref()
+                .and_then(|status| status.game_version.clone());
             let chosen_tier = if let Some(tier) = tier {
                 Some(tier)
             } else if let Some(client) = client {
-                let status = client
-                    .status(Some(&game_dir))
-                    .ok()
-                    .and_then(|value| RealStatus::from_value(&value).ok());
                 let resources = client
                     .resource_list(&game_dir)
                     .ok()
@@ -55,8 +60,13 @@ pub(crate) fn execute_game(
             } else {
                 None
             };
-            let info = runtime::launch(&settings, &game_dir, chosen_tier.as_deref())
-                .map_err(CliError::runtime)?;
+            let info = runtime::launch_with_version(
+                &settings,
+                &game_dir,
+                chosen_tier.as_deref(),
+                game_version.as_deref(),
+            )
+            .map_err(CliError::runtime)?;
             Ok(json!({
                 "pid": info.pid,
                 "mode": info.mode,

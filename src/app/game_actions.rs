@@ -150,11 +150,20 @@ impl LauncherView {
         };
         let settings = self.settings.clone();
         let tier = crate::ops::launch_tier(self.status.as_ref(), self.resources.as_deref());
+        let game_version = self
+            .status
+            .as_ref()
+            .and_then(|status| status.game_version.clone());
         self.launching = true;
         self.game_launch_started = Some(Instant::now());
         let tx = self.ui_tx.clone();
         thread::spawn(move || {
-            let result = runtime::launch(&settings, &path, tier.as_deref());
+            let result = runtime::launch_with_version(
+                &settings,
+                &path,
+                tier.as_deref(),
+                game_version.as_deref(),
+            );
             let _ = tx.send(UiMessage::Launch(result));
         });
         cx.notify();

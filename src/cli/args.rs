@@ -96,6 +96,12 @@ pub(crate) fn parse_command(tokens: &[String]) -> Result<Command, CliError> {
             }
             Ok(Command::Status)
         }
+        "stats" => {
+            if !rest.is_empty() {
+                return Err(unexpected(&rest[0]));
+            }
+            Ok(Command::Stats)
+        }
         "game" => Ok(Command::Game(parse_game(rest)?)),
         "runtime" => Ok(Command::Runtime(parse_runtime(rest)?)),
         "resource" => Ok(Command::Resource(parse_resource(rest)?)),

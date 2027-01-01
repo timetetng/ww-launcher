@@ -25,6 +25,7 @@ impl LauncherView {
             })
             .collect();
         let settings = AppSettings::load();
+        let _ = crate::stats::recover_stale(crate::stats::unix_now());
         let pending_download = transfer::load_pending();
         let resume_prompt_open = pending_download.is_some();
         let initial_key = settings.wallpaper.clone();
@@ -422,6 +423,11 @@ impl LauncherView {
                     if running != this.game_running {
                         this.game_running = running;
                         dirty = true;
+                    }
+                    if running {
+                        crate::stats::heartbeat(crate::stats::unix_now());
+                    } else if was_running && !this.launching {
+                        crate::stats::finish_session_clean(crate::stats::unix_now());
                     }
                     if was_running
                         && !running
