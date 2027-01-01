@@ -91,7 +91,6 @@ fn load_gacha() -> Result<Option<GachaView>, String> {
 
 fn load_kurobbs() -> KurobbsView {
     let config_path = kurobbs_config_path(&crate::model::settings_path());
-    let snapshot_path = snapshot_path();
     let mut view = KurobbsView {
         logged_in: false,
         config_error: None,
@@ -100,15 +99,24 @@ fn load_kurobbs() -> KurobbsView {
         fetched_at: 0,
         data: None,
     };
-    match load_kurobbs_config(&config_path) {
+    let role_id = match load_kurobbs_config(&config_path) {
         Ok(Some(config)) => {
             view.logged_in = config.has_token();
-            view.role_name = config.role_name;
+            view.role_name = config.role_name.clone();
+            config
+                .selected_account()
+                .map(|account| account.role_id.to_string())
         }
-        Ok(None) => {}
-        Err(error) => view.config_error = Some(error),
-    }
-    match load_snapshot(&snapshot_path) {
+        Ok(None) => None,
+        Err(error) => {
+            view.config_error = Some(error);
+            None
+        }
+    };
+    let Some(role_id) = role_id else {
+        return view;
+    };
+    match load_snapshot(&snapshot_path(&role_id)) {
         Ok(Some(DailySnapshot {
             fetched_at, data, ..
         })) => {
