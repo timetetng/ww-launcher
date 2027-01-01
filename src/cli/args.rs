@@ -565,7 +565,7 @@ pub(crate) fn parse_config(tokens: &[String]) -> Result<ConfigCmd, CliError> {
         }
         "reset" => {
             let mut yes = false;
-            let mut keep = None;
+            let mut keep: Option<Vec<String>> = None;
             let mut index = 0;
             while index < rest.len() {
                 match rest[index].as_str() {
@@ -579,9 +579,8 @@ pub(crate) fn parse_config(tokens: &[String]) -> Result<ConfigCmd, CliError> {
                             .split(',')
                             .map(str::trim)
                             .filter(|key| !key.is_empty())
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>();
-                        keep = Some(keys);
+                            .map(ToString::to_string);
+                        keep.get_or_insert_with(Vec::new).extend(keys);
                     }
                     other => return Err(unexpected(other)),
                 }
@@ -699,9 +698,16 @@ pub(crate) fn parse_wallpaper(tokens: &[String]) -> Result<WallpaperCmd, CliErro
                     }
                 }
             }
-            if key.is_some() == index_value.is_some() {
+            if key.is_none() && index_value.is_none() {
                 return Err(CliError::usage(
                     "wallpaper use 需要壁纸 key 或 --index N（二选一）",
+                ));
+            }
+            if let (Some(key), Some(_)) = (&key, index_value)
+                && !key.starts_with("custom:")
+            {
+                return Err(CliError::usage(
+                    "wallpaper use 的 --index 只能单独使用或与 custom:<路径> 一起使用",
                 ));
             }
             Ok(WallpaperCmd::Use {

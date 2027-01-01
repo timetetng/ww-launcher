@@ -7,6 +7,7 @@ use super::super::support::{
     CancelToken, load_settings, pack_json, require_yes, save_settings, wallpaper_status_json,
 };
 use super::super::types::{CliError, Global, PackCmd, WallpaperCmd};
+use crate::model::AppSettings;
 use crate::ops;
 use crate::wallpaper;
 
@@ -14,6 +15,15 @@ pub(crate) fn configure_custom_wallpaper(
     global: &Global,
     path: &str,
     kind: Option<String>,
+) -> Result<Value, CliError> {
+    configure_custom_wallpaper_at(global, path, kind, None)
+}
+
+fn configure_custom_wallpaper_at(
+    global: &Global,
+    path: &str,
+    kind: Option<String>,
+    index: Option<usize>,
 ) -> Result<Value, CliError> {
     let settings = load_settings(global);
     let kind = match kind {
@@ -31,8 +41,17 @@ pub(crate) fn configure_custom_wallpaper(
     };
     let (mut next, images) =
         ops::prepare_custom_wallpaper(&settings, &kind, path).map_err(CliError::runtime)?;
-    if let Some(first) = images.first() {
-        next.wallpaper = Some(format!("custom:{}", first.path.display()));
+    let selected = match index {
+        Some(index) => Some(images.get(index).ok_or_else(|| {
+            CliError::usage(format!(
+                "壁纸索引超出范围：{index}（可用 {} 项）",
+                images.len()
+            ))
+        })?),
+        None => images.first(),
+    };
+    if let Some(image) = selected {
+        next.wallpaper = Some(format!("custom:{}", image.path.display()));
     }
     save_settings(global, &next)?;
     Ok(json!({
@@ -42,6 +61,39 @@ pub(crate) fn configure_custom_wallpaper(
         "path": next.custom_wallpaper_path,
         "image_count": images.len(),
         "images": images.iter().map(|image| image.name.clone()).collect::<Vec<_>>(),
+    }))
+}
+
+fn select_wallpaper_key(
+    global: &Global,
+    mut settings: AppSettings,
+    pack: &wallpaper::WallpaperPackStatus,
+    key: &str,
+) -> Result<Value, CliError> {
+    if key.starts_with("custom:") {
+        if !ops::custom_wallpaper_keys(&settings)
+            .iter()
+            .any(|candidate| candidate == key)
+        {
+            return Err(CliError::usage(format!(
+                "无效或当前不可用的自定义壁纸：{key}（可使用 wallpaper status 查看 available_keys）"
+            )));
+        }
+        settings.wallpaper_source = "custom".into();
+    } else {
+        let official = ops::available_wallpaper_keys(pack);
+        if !official.iter().any(|candidate| candidate == key) {
+            return Err(CliError::usage(format!(
+                "无效或当前不可用的壁纸 key：{key}（可使用 wallpaper status 查看 available_keys）"
+            )));
+        }
+        settings.wallpaper_source = "official".into();
+    }
+    settings.wallpaper = Some(key.to_string());
+    save_settings(global, &settings)?;
+    Ok(json!({
+        "source": settings.wallpaper_source,
+        "selected_key": key,
     }))
 }
 
@@ -67,55 +119,42 @@ pub(crate) fn execute_wallpaper(
         WallpaperCmd::Status => Ok(wallpaper_status_json(&load_settings(global))),
         WallpaperCmd::Set { path, kind } => configure_custom_wallpaper(global, &path, kind),
         WallpaperCmd::Use { key, index } => {
-            let mut settings = load_settings(global);
+            let settings = load_settings(global);
             let pack = wallpaper::status();
             let available = ops::available_wallpaper_keys_for(&settings, &pack);
-            let key = match (key, index) {
-                (Some(key), None) => {
-                    if !available.iter().any(|candidate| candidate == &key)
-                        && let Some(path) = wallpaper_direct_path(&key)
-                    {
-                        return configure_custom_wallpaper(global, &path, None);
+            if let Some(index) = index {
+                if let Some(key) = key {
+                    if !key.starts_with("custom:") {
+                        return Err(CliError::usage(
+                            "wallpaper use 的 --index 只能单独使用或与 custom:<路径> 一起使用",
+                        ));
                     }
-                    key
+                    let path = key.strip_prefix("custom:").unwrap_or_default();
+                    return configure_custom_wallpaper_at(global, path, None, Some(index));
                 }
-                (None, Some(index)) => available.get(index).cloned().ok_or_else(|| {
+                let key = available.get(index).cloned().ok_or_else(|| {
                     CliError::usage(format!(
                         "壁纸索引超出范围：{index}（可用 {} 项）",
                         available.len()
                     ))
-                })?,
-                _ => {
-                    return Err(CliError::usage(
-                        "wallpaper use 需要壁纸 key 或 --index N（二选一）",
-                    ));
-                }
-            };
-            if key.starts_with("custom:") {
-                if !ops::custom_wallpaper_keys(&settings)
-                    .iter()
-                    .any(|candidate| candidate == &key)
-                {
-                    return Err(CliError::usage(format!(
-                        "无效或当前不可用的自定义壁纸：{key}（可使用 wallpaper status 查看 available_keys）"
-                    )));
-                }
-                settings.wallpaper_source = "custom".into();
-            } else {
-                let official = ops::available_wallpaper_keys(&pack);
-                if !official.iter().any(|candidate| candidate == &key) {
-                    return Err(CliError::usage(format!(
-                        "无效或当前不可用的壁纸 key：{key}（可使用 wallpaper status 查看 available_keys）"
-                    )));
-                }
-                settings.wallpaper_source = "official".into();
+                })?;
+                return select_wallpaper_key(global, settings, &pack, &key);
             }
-            settings.wallpaper = Some(key.clone());
-            save_settings(global, &settings)?;
-            Ok(json!({
-                "source": settings.wallpaper_source,
-                "selected_key": key,
-            }))
+            let Some(key) = key else {
+                return Err(CliError::usage(
+                    "wallpaper use 需要壁纸 key 或 --index N（二选一）",
+                ));
+            };
+            if available.iter().any(|candidate| candidate == &key) {
+                return select_wallpaper_key(global, settings, &pack, &key);
+            }
+            if let Some(path) = wallpaper_direct_path(&key) {
+                return configure_custom_wallpaper(global, &path, None);
+            }
+            if let Some(path) = key.strip_prefix("custom:") {
+                return configure_custom_wallpaper(global, path, None);
+            }
+            select_wallpaper_key(global, settings, &pack, &key)
         }
         WallpaperCmd::Source { source } => {
             let mut settings = load_settings(global);
@@ -135,9 +174,6 @@ pub(crate) fn execute_wallpaper(
             require_yes(yes, "移除自定义壁纸设置")?;
             let mut settings = load_settings(global);
             ops::clear_custom_wallpaper(&mut settings);
-            let pack = wallpaper::status();
-            let available = ops::available_wallpaper_keys_for(&settings, &pack);
-            settings.wallpaper = available.first().cloned();
             save_settings(global, &settings)?;
             Ok(wallpaper_status_json(&settings))
         }

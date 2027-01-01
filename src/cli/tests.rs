@@ -12,7 +12,6 @@ use super::output::*;
 use super::support::*;
 use super::types::*;
 use super::run_with_io;
-use crate::ops;
 use crate::transfer;
 use crate::wallpaper;
 
@@ -445,6 +444,24 @@ fn args(values: &[&str]) -> Vec<String> {
                 })
             )
         );
+        let parsed = parse_args(&args(&[
+            "wallpaper",
+            "use",
+            "custom:/tmp/a.png",
+            "--index",
+            "1",
+        ]))
+        .unwrap();
+        assert_eq!(
+            parsed,
+            Parsed::Run(
+                test_global(None),
+                Command::Wallpaper(WallpaperCmd::Use {
+                    key: Some("custom:/tmp/a.png".into()),
+                    index: Some(1),
+                })
+            )
+        );
         let parsed = parse_args(&args(&["wallpaper", "use", "--index", "2"])).unwrap();
         assert_eq!(
             parsed,
@@ -526,6 +543,25 @@ fn args(values: &[&str]) -> Vec<String> {
                 "--yes",
                 "--keep",
                 "game_dir,ui_font",
+            ]))
+            .unwrap(),
+            Parsed::Run(
+                test_global(None),
+                Command::Config(ConfigCmd::Reset {
+                    yes: true,
+                    keep: vec!["game_dir".into(), "ui_font".into()],
+                })
+            )
+        );
+        assert_eq!(
+            parse_args(&args(&[
+                "config",
+                "reset",
+                "--yes",
+                "--keep",
+                "game_dir",
+                "--keep",
+                "ui_font",
             ]))
             .unwrap(),
             Parsed::Run(
@@ -654,6 +690,26 @@ fn args(values: &[&str]) -> Vec<String> {
         assert_eq!(reset["values"]["wave_motion"], json!(true));
         assert_eq!(reset["values"]["rotate_secs"], json!(15));
 
+        run_config_at(
+            ConfigCmd::Set {
+                pairs: vec![("rotate_secs".into(), "45".into())],
+                json: None,
+            },
+            &path,
+        )
+        .unwrap();
+        let reset_multiple = run_config_at(
+            ConfigCmd::Reset {
+                yes: true,
+                keep: vec!["game_dir".into(), "rotate_secs".into()],
+            },
+            &path,
+        )
+        .unwrap();
+        assert_eq!(reset_multiple["values"]["game_dir"], json!("/tmp/game"));
+        assert_eq!(reset_multiple["values"]["rotate_secs"], json!(45));
+        assert_eq!(reset_multiple["values"]["wave_motion"], json!(true));
+
         let fonts = run_config_at(ConfigCmd::Fonts, &path).unwrap();
         let fonts = fonts["fonts"].as_array().unwrap();
         assert!(fonts.iter().any(|font| font == "Noto Sans CJK SC"));
@@ -749,7 +805,7 @@ fn args(values: &[&str]) -> Vec<String> {
             &io,
         )
         .unwrap_err();
-        assert_eq!(error.kind, ErrorKind::Usage);
+        assert_eq!(error.kind, ErrorKind::Runtime);
         let error = execute_wallpaper(
             &global,
             WallpaperCmd::Use {
@@ -764,10 +820,7 @@ fn args(values: &[&str]) -> Vec<String> {
         let remove = execute_wallpaper(&global, WallpaperCmd::Remove { yes: true }, &io).unwrap();
         assert_eq!(remove["custom"]["path"], Value::Null);
         assert_eq!(remove["source"], json!("official"));
-        let expected = ops::available_wallpaper_keys(&wallpaper::status())
-            .into_iter()
-            .next();
-        assert_eq!(remove["selected_key"], json!(expected));
+        assert_eq!(remove["selected_key"], Value::Null);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -817,7 +870,36 @@ fn args(values: &[&str]) -> Vec<String> {
         assert_eq!(prefixed["image_count"], json!(2));
         assert_eq!(prefixed["images"], json!(["a.png", "b.png"]));
 
-        for key in ["/missing/wallpaper.png", "custom:/missing/wallpaper.png", "missing-key"] {
+        let indexed = execute_wallpaper(
+            &global,
+            WallpaperCmd::Use {
+                key: Some(format!("custom:{}", image_dir.display())),
+                index: Some(1),
+            },
+            &io,
+        )
+        .unwrap();
+        assert_eq!(indexed["source"], json!("custom"));
+        assert_eq!(
+            indexed["selected_key"],
+            json!(format!(
+                "custom:{}",
+                fs::canonicalize(image_dir.join("b.png")).unwrap().display()
+            ))
+        );
+
+        let error = execute_wallpaper(
+            &global,
+            WallpaperCmd::Use {
+                key: Some(format!("custom:{}", image_dir.display())),
+                index: Some(2),
+            },
+            &io,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Usage);
+
+        for key in ["/missing/wallpaper.png", "missing-key"] {
             let error = execute_wallpaper(
                 &global,
                 WallpaperCmd::Use {
@@ -829,6 +911,16 @@ fn args(values: &[&str]) -> Vec<String> {
             .unwrap_err();
             assert_eq!(error.kind, ErrorKind::Usage, "key: {key}");
         }
+        let error = execute_wallpaper(
+            &global,
+            WallpaperCmd::Use {
+                key: Some("custom:/missing/wallpaper.png".into()),
+                index: None,
+            },
+            &io,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Runtime);
         let error = execute_wallpaper(
             &global,
             WallpaperCmd::Use {

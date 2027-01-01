@@ -183,6 +183,7 @@ ww-launcher --json wallpaper set ~/Pictures/wallpaper.png
 ww-launcher --json wallpaper set ~/Pictures/wallpapers --kind directory
 ww-launcher --json wallpaper use ~/Pictures/other.png
 ww-launcher --json wallpaper use custom:/home/me/Pictures/other.png
+ww-launcher --json wallpaper use custom:/home/me/Pictures/wallpapers --index 0
 ww-launcher --json wallpaper use --index 0
 ww-launcher --json wallpaper use night
 ww-launcher --json wallpaper source custom
@@ -196,7 +197,7 @@ ww-launcher --json wallpaper remove --yes
 - `wallpaper set <path>` 与 `wallpaper use <path>` 都能直接填写本地图片或目录路径并立即设为当前背景（`~` 会展开，目录只读取第一层支持的图片）；`wallpaper use` 也接受 `custom:<路径>`、已配置池里的 key、`pack:ID` 或 `night/jade/amber`。`wallpaper use custom:<图片或目录路径>` 直接按 `wallpaper set` 的规则校验路径并切到自定义源。
 - `wallpaper use --index N` 按 `available_keys` 下标选择；`wallpaper use custom:<目录> --index N` 选择该目录自定义图片池中的第 N 张（从 0 开始）。
 - `available_keys` 与 GUI 当前可用池一致：未安装官方壁纸包时官方 key 是 `night/jade/amber`；安装壁纸包后只列出已安装的 `pack:<id>`，此时内置 key 会被 `wallpaper use` 拒绝；配置了自定义图片/目录时自定义 `custom:<路径>` 也会出现在池中。
-- `wallpaper source official|custom` 切换来源并保留自定义路径；切到 `custom` 前须已有有效的自定义壁纸配置，切到 `official` 使用已选官方 key。`wallpaper remove --yes` 清空自定义壁纸设置并回退官方源（当前选择回落到官方池首项），不删除用户源文件；`wallpaper pack remove --yes` 才删除包文件。
+- `wallpaper source official|custom` 切换来源并保留自定义路径；切到 `custom` 前须已有有效的自定义壁纸配置，切到 `official` 使用已选官方 key。`wallpaper remove --yes` 清空自定义壁纸设置与当前选择并回退官方源，不删除用户源文件；`wallpaper pack remove --yes` 才删除包文件。
 
 ### 后端与调试
 
