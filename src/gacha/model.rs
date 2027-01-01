@@ -78,6 +78,25 @@ pub fn pool_code(name: &str) -> Option<u32> {
     POOLS.iter().find(|(_, n)| *n == name).map(|(c, _)| *c)
 }
 
+/// 把编号、标准池名或别名统一成标准池名。
+pub fn normalize_pool_name(input: &str) -> Option<&'static str> {
+    let text = input.trim();
+    if let Ok(code) = text.parse::<u32>() {
+        return pool_name(code);
+    }
+    if let Some(name) = POOLS.iter().find(|(_, n)| *n == text).map(|(_, n)| *n) {
+        return Some(name);
+    }
+    let alias = match text {
+        "角色精准调谐-2" | "武器活动唤取" => "武器精准调谐",
+        "全频调谐" | "武器常驻唤取" => "武器调谐（常驻池）",
+        "角色活动唤取" => "角色精准调谐",
+        "角色常驻唤取" => "角色调谐（常驻池）",
+        _ => return None,
+    };
+    Some(alias)
+}
+
 pub fn is_limited(name: &str) -> bool {
     LIMITED_POOLS.contains(&name)
 }
