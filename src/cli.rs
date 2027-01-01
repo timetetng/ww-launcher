@@ -82,7 +82,7 @@ const HELP: &str = r#"ww-launcher - 鸣潮 · 潮汐驾驶台
 壁纸：
   wallpaper status                     查看壁纸池与 available_keys
   wallpaper set <图片或目录> [--kind file|directory]
-  wallpaper use <key>                  选择壁纸，支持 custom:<路径>、pack:ID、night/jade/amber
+  wallpaper use <key|路径>             选择壁纸，支持 custom:<路径>、本地图片/目录、pack:ID、night/jade/amber
   wallpaper use --index N              按 available_keys 下标选择
   wallpaper source official|custom     切换壁纸来源（保留自定义路径）
   wallpaper remove --yes
@@ -2275,6 +2275,54 @@ fn run_config_at(command: ConfigCmd, path: &Path) -> Result<Value, CliError> {
     }
 }
 
+fn configure_custom_wallpaper(
+    global: &Global,
+    path: &str,
+    kind: Option<String>,
+) -> Result<Value, CliError> {
+    let settings = load_settings(global);
+    let kind = match kind {
+        Some(kind) => kind,
+        None => {
+            let resolved = wallpaper::resolve_user_path(path);
+            let canonical = fs::canonicalize(&resolved)
+                .map_err(|_| CliError::runtime("找不到选择的图片或目录。"))?;
+            if canonical.is_dir() {
+                "directory".to_string()
+            } else {
+                "file".to_string()
+            }
+        }
+    };
+    let (mut next, images) =
+        ops::prepare_custom_wallpaper(&settings, &kind, path).map_err(CliError::runtime)?;
+    if let Some(first) = images.first() {
+        next.wallpaper = Some(format!("custom:{}", first.path.display()));
+    }
+    save_settings(global, &next)?;
+    Ok(json!({
+        "source": next.wallpaper_source,
+        "selected_key": next.wallpaper,
+        "kind": next.custom_wallpaper_kind,
+        "path": next.custom_wallpaper_path,
+        "image_count": images.len(),
+        "images": images.iter().map(|image| image.name.clone()).collect::<Vec<_>>(),
+    }))
+}
+
+fn wallpaper_direct_path(key: &str) -> Option<String> {
+    if matches!(key, "night" | "jade" | "amber") || key.starts_with("pack:") {
+        return None;
+    }
+    let candidate = key.strip_prefix("custom:").unwrap_or(key).trim();
+    if candidate.is_empty() {
+        return None;
+    }
+    let resolved = wallpaper::resolve_user_path(candidate);
+    let meta = fs::metadata(resolved).ok()?;
+    (meta.is_file() || meta.is_dir()).then(|| candidate.to_string())
+}
+
 fn execute_wallpaper(
     global: &Global,
     command: WallpaperCmd,
@@ -2282,42 +2330,20 @@ fn execute_wallpaper(
 ) -> Result<Value, CliError> {
     match command {
         WallpaperCmd::Status => Ok(wallpaper_status_json(&load_settings(global))),
-        WallpaperCmd::Set { path, kind } => {
-            let settings = load_settings(global);
-            let kind = match kind {
-                Some(kind) => kind,
-                None => {
-                    let resolved = wallpaper::resolve_user_path(&path);
-                    let canonical = fs::canonicalize(&resolved)
-                        .map_err(|_| CliError::runtime("找不到选择的图片或目录。"))?;
-                    if canonical.is_dir() {
-                        "directory".to_string()
-                    } else {
-                        "file".to_string()
-                    }
-                }
-            };
-            let (mut next, images) = ops::prepare_custom_wallpaper(&settings, &kind, &path)
-                .map_err(CliError::runtime)?;
-            if let Some(first) = images.first() {
-                next.wallpaper = Some(format!("custom:{}", first.path.display()));
-            }
-            save_settings(global, &next)?;
-            Ok(json!({
-                "source": next.wallpaper_source,
-                "selected_key": next.wallpaper,
-                "kind": next.custom_wallpaper_kind,
-                "path": next.custom_wallpaper_path,
-                "image_count": images.len(),
-                "images": images.iter().map(|image| image.name.clone()).collect::<Vec<_>>(),
-            }))
-        }
+        WallpaperCmd::Set { path, kind } => configure_custom_wallpaper(global, &path, kind),
         WallpaperCmd::Use { key, index } => {
             let mut settings = load_settings(global);
             let pack = wallpaper::status();
             let available = ops::available_wallpaper_keys_for(&settings, &pack);
             let key = match (key, index) {
-                (Some(key), None) => key,
+                (Some(key), None) => {
+                    if !available.iter().any(|candidate| candidate == &key)
+                        && let Some(path) = wallpaper_direct_path(&key)
+                    {
+                        return configure_custom_wallpaper(global, &path, None);
+                    }
+                    key
+                }
                 (None, Some(index)) => available.get(index).cloned().ok_or_else(|| {
                     CliError::usage(format!(
                         "壁纸索引超出范围：{index}（可用 {} 项）",
@@ -2374,6 +2400,9 @@ fn execute_wallpaper(
             require_yes(yes, "移除自定义壁纸设置")?;
             let mut settings = load_settings(global);
             ops::clear_custom_wallpaper(&mut settings);
+            let pack = wallpaper::status();
+            let available = ops::available_wallpaper_keys_for(&settings, &pack);
+            settings.wallpaper = available.first().cloned();
             save_settings(global, &settings)?;
             Ok(wallpaper_status_json(&settings))
         }
@@ -3333,6 +3362,81 @@ mod tests {
         let remove = execute_wallpaper(&global, WallpaperCmd::Remove { yes: true }, &io).unwrap();
         assert_eq!(remove["custom"]["path"], Value::Null);
         assert_eq!(remove["source"], json!("official"));
+        let expected = ops::available_wallpaper_keys(&wallpaper::status())
+            .into_iter()
+            .next();
+        assert_eq!(remove["selected_key"], json!(expected));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wallpaper_use_accepts_direct_local_paths() {
+        let dir = temp_path("wallpaper-direct");
+        let config_path = dir.join("settings.json");
+        let image = dir.join("direct.png");
+        fs::write(&image, b"x").unwrap();
+        let image_dir = dir.join("pool");
+        fs::create_dir_all(&image_dir).unwrap();
+        for name in ["b.png", "a.png"] {
+            fs::write(image_dir.join(name), b"x").unwrap();
+        }
+        let global = test_global(Some(config_path));
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let io = CliIo::new(false, &mut stdout, &mut stderr);
+        let canonical = fs::canonicalize(&image).unwrap();
+        let custom_key = format!("custom:{}", canonical.display());
+
+        let used = execute_wallpaper(
+            &global,
+            WallpaperCmd::Use {
+                key: Some(image.display().to_string()),
+                index: None,
+            },
+            &io,
+        )
+        .unwrap();
+        assert_eq!(used["source"], json!("custom"));
+        assert_eq!(used["selected_key"], json!(custom_key));
+        assert_eq!(used["kind"], json!("file"));
+        assert_eq!(used["image_count"], json!(1));
+
+        let prefixed = execute_wallpaper(
+            &global,
+            WallpaperCmd::Use {
+                key: Some(format!("custom:{}", image_dir.display())),
+                index: None,
+            },
+            &io,
+        )
+        .unwrap();
+        assert_eq!(prefixed["source"], json!("custom"));
+        assert_eq!(prefixed["kind"], json!("directory"));
+        assert_eq!(prefixed["image_count"], json!(2));
+        assert_eq!(prefixed["images"], json!(["a.png", "b.png"]));
+
+        for key in ["/missing/wallpaper.png", "custom:/missing/wallpaper.png", "missing-key"] {
+            let error = execute_wallpaper(
+                &global,
+                WallpaperCmd::Use {
+                    key: Some(key.into()),
+                    index: None,
+                },
+                &io,
+            )
+            .unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Usage, "key: {key}");
+        }
+        let error = execute_wallpaper(
+            &global,
+            WallpaperCmd::Use {
+                key: Some("/missing/wallpaper.png".into()),
+                index: None,
+            },
+            &io,
+        )
+        .unwrap_err();
+        assert!(error.message.contains("壁纸 key"));
         let _ = fs::remove_dir_all(&dir);
     }
 
