@@ -50,16 +50,18 @@ install -Dm755 target/release/ww-launcher ~/.local/bin/ww-launcher
 
 ## 命令行模式
 
-`ww-launcher` 不带参数启动 GUI；带子命令时进入 CLI，不初始化窗口，无显示环境也能运行。CLI 与 GUI 共用业务逻辑，后端通过 `ww serve --stdio` 通信。
+`ww-launcher` 不带参数启动 GUI；带子命令时进入 CLI，不初始化窗口，无显示环境也能运行。CLI 与 GUI 共用业务逻辑，后端通过 `ww serve --stdio` 通信，覆盖启动、更新、运行环境、资源、清理、切服、配置、壁纸、后端管理与诊断、路径查看和启动器自更新等主要操作。
 
 ```bash
 ww-launcher status
 ww-launcher game launch --tier hd
 ww-launcher --json game update --check
+ww-launcher --json wallpaper use custom:$HOME/Pictures/wallpaper.png
+ww-launcher --json backend doctor
 ww-launcher --help
 ```
 
-默认输出人类可读文本；全局 `--json` 时 stdout 只输出单个 JSON，进度与日志写入 stderr。退出码 `0` 为成功、`1` 为运行失败、`2` 为参数错误。全程非交互，修改或破坏性操作需要 `--yes`；壁纸 CLI 仅覆盖设置与壁纸包，纯视觉效果只在 GUI 提供。
+默认输出人类可读文本；全局 `--json` 时 stdout 只输出单个 JSON，进度与日志写入 stderr。退出码 `0` 为成功、`1` 为运行失败、`2` 为参数错误。全程非交互，修改或破坏性操作需要 `--yes`；全局 `--game-dir PATH` 与 `--config PATH` 可覆盖本次游戏目录与启动器配置文件。长操作在前台可用 Ctrl-C 取消；壁纸 CLI 仅覆盖设置与壁纸包，纯视觉效果只在 GUI 提供。
 
 完整命令、参数与 JSON 字段见 [`skills/ww-launcher/SKILL.md`](skills/ww-launcher/SKILL.md)。
 
