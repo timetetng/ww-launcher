@@ -1,0 +1,173 @@
+//! 库街区凭据配置与每日数据快照的本地读写。
+
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use super::model::DailyData;
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct KurobbsConfig {
+    #[serde(default)]
+    pub token: String,
+    #[serde(default)]
+    pub b_at: String,
+    #[serde(default)]
+    pub role_id: String,
+    #[serde(default)]
+    pub server_id: String,
+    #[serde(default)]
+    pub role_name: String,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+impl std::fmt::Debug for KurobbsConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KurobbsConfig")
+            .field(
+                "token",
+                &if self.token.is_empty() {
+                    ""
+                } else {
+                    "<redacted>"
+                },
+            )
+            .field(
+                "b_at",
+                &if self.b_at.is_empty() {
+                    ""
+                } else {
+                    "<redacted>"
+                },
+            )
+            .field("role_id", &self.role_id)
+            .field("server_id", &self.server_id)
+            .field("role_name", &self.role_name)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
+}
+
+impl KurobbsConfig {
+    pub fn has_token(&self) -> bool {
+        !self.token.trim().is_empty()
+    }
+
+    pub fn clear_session(&mut self) {
+        self.b_at.clear();
+        self.role_id.clear();
+        self.server_id.clear();
+        self.role_name.clear();
+    }
+}
+
+/// 与 settings.json 放在同一目录，便于 --config 隔离测试环境。
+pub fn config_path(settings_path: &Path) -> PathBuf {
+    settings_path.with_file_name("kurobbs.json")
+}
+
+pub fn snapshot_path() -> PathBuf {
+    data_home()
+        .join("ww-launcher")
+        .join("kurobbs")
+        .join("daily.json")
+}
+
+fn data_home() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join(".local")
+                .join("share")
+        })
+}
+
+pub fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or_default()
+}
+
+pub fn load_config(path: &Path) -> Result<Option<KurobbsConfig>, String> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("无法读取库街区配置 {}：{error}", path.display())),
+    };
+    let config: KurobbsConfig = serde_json::from_str(&text)
+        .map_err(|_| format!("库街区配置格式错误：{}", path.display()))?;
+    Ok(Some(config))
+}
+
+/// 以 0600 权限写入配置；写入后再次设置权限以覆盖旧文件的宽松权限。
+pub fn save_config(path: &Path, config: &KurobbsConfig) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("无法创建库街区配置目录 {}：{error}", parent.display()))?;
+    }
+    let text = serde_json::to_string_pretty(config)
+        .map_err(|error| format!("无法序列化库街区配置：{error}"))?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|error| format!("无法写入库街区配置 {}：{error}", path.display()))?;
+    file.write_all(text.as_bytes())
+        .map_err(|error| format!("无法写入库街区配置 {}：{error}", path.display()))?;
+    file.flush()
+        .map_err(|error| format!("无法写入库街区配置 {}：{error}", path.display()))?;
+    let mut permissions = fs::metadata(path)
+        .map_err(|error| format!("无法读取库街区配置权限 {}：{error}", path.display()))?
+        .permissions();
+    permissions.set_mode(0o600);
+    fs::set_permissions(path, permissions)
+        .map_err(|error| format!("无法设置库街区配置权限 {}：{error}", path.display()))?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DailySnapshot {
+    pub fetched_at: i64,
+    pub role_id: String,
+    pub server_id: String,
+    pub data: DailyData,
+}
+
+pub fn save_snapshot(path: &Path, snapshot: &DailySnapshot) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("无法创建库街区快照目录 {}：{error}", parent.display()))?;
+    }
+    let text = serde_json::to_string_pretty(snapshot)
+        .map_err(|error| format!("无法序列化库街区快照：{error}"))?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, text)
+        .map_err(|error| format!("无法写入库街区快照 {}：{error}", tmp.display()))?;
+    fs::rename(&tmp, path)
+        .map_err(|error| format!("无法更新库街区快照 {}：{error}", path.display()))?;
+    Ok(())
+}
+
+pub fn load_snapshot(path: &Path) -> Result<Option<DailySnapshot>, String> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("无法读取库街区快照 {}：{error}", path.display())),
+    };
+    let snapshot: DailySnapshot = serde_json::from_str(&text)
+        .map_err(|_| format!("库街区快照格式错误：{}", path.display()))?;
+    Ok(Some(snapshot))
+}

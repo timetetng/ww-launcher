@@ -110,10 +110,47 @@ pub(crate) fn parse_command(tokens: &[String]) -> Result<Command, CliError> {
         "config" => Ok(Command::Config(parse_config(rest)?)),
         "wallpaper" => Ok(Command::Wallpaper(parse_wallpaper(rest)?)),
         "backend" => Ok(Command::Backend(parse_backend(rest)?)),
+        "kurobbs" => Ok(Command::Kurobbs(parse_kurobbs(rest)?)),
         "doctor" => parse_doctor(rest),
         "paths" => Ok(parse_paths(rest)?),
         "self-update" => Ok(parse_self_update(rest)?),
         other => Err(CliError::usage(format!("未知子命令：{other}"))),
+    }
+}
+
+pub(crate) fn parse_kurobbs(tokens: &[String]) -> Result<KurobbsCmd, CliError> {
+    let (name, rest) = subcommand(tokens, "kurobbs")?;
+    match name {
+        "login" => {
+            let mut token = None;
+            let mut index = 0;
+            while index < rest.len() {
+                match rest[index].as_str() {
+                    "--token" => token = Some(take_value(rest, &mut index, "--token")?),
+                    other => return Err(unexpected(other)),
+                }
+            }
+            if token
+                .as_deref()
+                .is_some_and(|value| value.trim().is_empty())
+            {
+                return Err(CliError::usage("--token 缺少参数"));
+            }
+            Ok(KurobbsCmd::Login { token })
+        }
+        "status" => {
+            if let Some(extra) = rest.first() {
+                return Err(unexpected(extra));
+            }
+            Ok(KurobbsCmd::Status)
+        }
+        "daily" => {
+            if let Some(extra) = rest.first() {
+                return Err(unexpected(extra));
+            }
+            Ok(KurobbsCmd::Daily)
+        }
+        other => Err(CliError::usage(format!("未知 kurobbs 子命令：{other}"))),
     }
 }
 

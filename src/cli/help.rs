@@ -77,6 +77,11 @@ pub(crate) const HELP: &str = r#"ww-launcher - 鸣潮 · 潮汐驾驶台
   backend config list|get <key>|set <key> <value>|unset <key>
   backend doctor                       输出后端与路径诊断信息
 
+库街区（kurobbs）：
+  kurobbs login [--token TOKEN]       网页验证码登录或手动指定 token，凭据以 0600 存本机
+  kurobbs status                      查看本地登录状态与每日快照时间
+  kurobbs daily                       拉取每日数据并写入本地快照缓存
+
 诊断与更新：
   doctor                               汇总环境、工具、路径、运行环境与后端诊断信息
   paths [--open [KEY]]                 输出 config/settings/wallpaper/backend/game/log 路径
@@ -97,5 +102,5 @@ pub(crate) const HELP: &str = r#"ww-launcher - 鸣潮 · 潮汐驾驶台
   ww-launcher self-update --check --json
 
 退出码：0 成功，1 运行失败，2 参数或用法错误。
-破坏性操作需要显式 --yes；长命令响应 Ctrl-C 取消。命令不会弹出窗口或等待交互输入。
+破坏性操作需要显式 --yes；长命令响应 Ctrl-C 取消。命令不会弹出窗口或等待交互输入（kurobbs login 的浏览器登录回调除外）。
 "#;

@@ -3,6 +3,7 @@ pub(crate) mod clean;
 pub(crate) mod config;
 pub(crate) mod diagnostics;
 pub(crate) mod game;
+pub(crate) mod kurobbs;
 pub(crate) mod resource;
 pub(crate) mod runtime;
 pub(crate) mod server;
@@ -31,6 +32,7 @@ pub(crate) fn execute(global: Global, command: Command, io: &CliIo<'_>) -> Resul
         ),
         Command::Wallpaper(command) => wallpaper::execute_wallpaper(&global, command, io),
         Command::Backend(command) => backend::execute_backend(&global, command, io),
+        Command::Kurobbs(command) => kurobbs::execute_kurobbs(&global, command, io),
         Command::Doctor => diagnostics::execute_doctor(&global),
         Command::Paths { open, target } => {
             diagnostics::execute_paths(&global, open, target.as_deref())
