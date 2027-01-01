@@ -11,7 +11,7 @@
       "source": "./",
       "skills": ["./skills/ww-launcher"],
       "strict": false,
-      "version": "0.2.0",
+      "version": "0.3.0",
       "description": "Manage the ww-launcher CLI and ww-manager backend from an agent or shell.",
       "author": {
         "name": "timetetng",
