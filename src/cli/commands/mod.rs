@@ -6,6 +6,7 @@ pub(crate) mod game;
 pub(crate) mod resource;
 pub(crate) mod runtime;
 pub(crate) mod server;
+pub(crate) mod stats;
 pub(crate) mod status;
 pub(crate) mod wallpaper;
 
@@ -17,6 +18,7 @@ use super::types::{CliError, Command, Global};
 pub(crate) fn execute(global: Global, command: Command, io: &CliIo<'_>) -> Result<Value, CliError> {
     match command {
         Command::Status => status::execute_status(&global),
+        Command::Stats => stats::execute_stats(),
         Command::Game(command) => game::execute_game(&global, command, io),
         Command::Runtime(command) => runtime::execute_runtime(&global, command, io),
         Command::Resource(command) => resource::execute_resource(&global, command, io),

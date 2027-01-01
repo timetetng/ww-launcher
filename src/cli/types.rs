@@ -26,6 +26,7 @@ impl Global {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Command {
     Status,
+    Stats,
     Game(GameCmd),
     Runtime(RuntimeCmd),
     Resource(ResourceCmd),
@@ -43,6 +44,7 @@ impl Command {
     pub(crate) fn name(&self) -> &'static str {
         match self {
             Self::Status => "status",
+            Self::Stats => "stats",
             Self::Game(GameCmd::Launch { .. }) => "game.launch",
             Self::Game(GameCmd::Stop { .. }) => "game.stop",
             Self::Game(GameCmd::Running) => "game.running",

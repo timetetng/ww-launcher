@@ -22,6 +22,7 @@ mod release;
 mod render;
 mod runtime;
 mod settings;
+mod stats;
 mod theme;
 mod transfer;
 mod wallpaper;

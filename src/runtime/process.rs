@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::stats;
+
 pub(crate) fn launch_env(
     settings: &AppSettings,
     game_dir: &Path,
@@ -284,6 +286,7 @@ pub fn stop_game(game_dir: &Path, settings: &AppSettings) -> Result<usize, Strin
     let prefix = prefix_dir(settings);
     let initial = collect_game_pids(game_dir, &prefix);
     if initial.is_empty() {
+        stats::finish_session_clean(stats::unix_now());
         return Ok(0);
     }
     for pid in &initial {
@@ -295,6 +298,7 @@ pub fn stop_game(game_dir: &Path, settings: &AppSettings) -> Result<usize, Strin
     while Instant::now() < deadline {
         let remaining = collect_game_pids(game_dir, &prefix);
         if remaining.is_empty() {
+            stats::finish_session_clean(stats::unix_now());
             return Ok(initial.len());
         }
         thread::sleep(Duration::from_millis(120));
@@ -309,22 +313,34 @@ pub fn stop_game(game_dir: &Path, settings: &AppSettings) -> Result<usize, Strin
     while Instant::now() < deadline {
         let remaining = collect_game_pids(game_dir, &prefix);
         if remaining.is_empty() {
+            stats::finish_session_clean(stats::unix_now());
             return Ok(initial.len());
         }
         thread::sleep(Duration::from_millis(100));
     }
     let remaining = collect_game_pids(game_dir, &prefix);
     if remaining.is_empty() {
+        stats::finish_session_clean(stats::unix_now());
         Ok(initial.len())
     } else {
         Err(format!("部分游戏进程未能关闭：{remaining:?}"))
     }
 }
 
+#[allow(dead_code)]
 pub fn launch(
     settings: &AppSettings,
     game_dir: &Path,
     tier: Option<&str>,
+) -> Result<LaunchInfo, String> {
+    launch_with_version(settings, game_dir, tier, None)
+}
+
+pub fn launch_with_version(
+    settings: &AppSettings,
+    game_dir: &Path,
+    tier: Option<&str>,
+    game_version: Option<&str>,
 ) -> Result<LaunchInfo, String> {
     if !game_dir.is_dir() {
         return Err(format!("游戏目录不存在：{}", game_dir.display()));
@@ -424,6 +440,38 @@ pub fn launch(
             let _ = child.wait();
         })
         .map_err(|error| format!("无法创建等待进程：{error}"))?;
+    let now = stats::unix_now();
+    let version = game_version
+        .map(ToString::to_string)
+        .or_else(|| read_game_version_from_state(game_dir));
+    let prefix = prefix_dir(settings);
+    if let Some(session_id) = stats::start_session(
+        resolved_tier.as_deref(),
+        version.as_deref(),
+        game_dir,
+        &prefix,
+        now,
+    ) {
+        let monitor_dir = game_dir.to_path_buf();
+        let monitor_prefix = prefix;
+        let _ = thread::Builder::new()
+            .name("ww-game-stats".into())
+            .spawn(move || {
+                loop {
+                    thread::sleep(Duration::from_secs(2));
+                    match stats::current_active_id() {
+                        Some(active_id) if active_id == session_id => {}
+                        _ => break,
+                    }
+                    let now = stats::unix_now();
+                    if collect_game_pids(&monitor_dir, &monitor_prefix).is_empty() {
+                        stats::finish_session_if_current(&session_id, now);
+                        break;
+                    }
+                    stats::heartbeat(now);
+                }
+            });
+    }
     Ok(LaunchInfo {
         pid,
         mode,

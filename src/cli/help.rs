@@ -14,6 +14,9 @@ pub(crate) const HELP: &str = r#"ww-launcher - 鸣潮 · 潮汐驾驶台
 状态：
   status               汇总服务器/游戏、运行环境、运行状态、版本、资源档位与待下载检查点
 
+统计：
+  stats                                本地游戏时长统计（总时长、今日/本周/本月、连续天数、启动次数、平均/最长、最近 10 条）
+
 游戏：
   game launch [--tier sd|hd|uhd]
   game stop --yes
@@ -81,6 +84,7 @@ pub(crate) const HELP: &str = r#"ww-launcher - 鸣潮 · 潮汐驾驶台
 
 示例：
   ww-launcher --json status
+  ww-launcher stats --json
   ww-launcher wallpaper set ~/Pictures/ww.png
   ww-launcher wallpaper use custom:/home/me/Pictures/ww.png
   ww-launcher wallpaper use --index 0
