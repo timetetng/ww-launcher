@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -9,8 +10,15 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::api::{
-    CODE_BAT_EXPIRED, CODE_TOKEN_EXPIRED, KuroClient, KuroError, fetch_daily_with_refresh,
-    find_wuwa_role, parse_daily, pick_wuwa_role,
+    BASE_DATA_PATH, CHALLENGE_DETAIL_PATH, CODE_BAT_EXPIRED, CODE_TOKEN_EXPIRED, KuroClient,
+    KuroError, MATRIX_DETAIL_PATH, MATRIX_INDEX_PATH, ROLE_DATA_PATH, ROLE_DETAIL_PATH,
+    SLASH_DETAIL_PATH, SLASH_INDEX_PATH, TOWER_DETAIL_PATH, TOWER_INDEX_PATH,
+    fetch_daily_with_refresh, find_wuwa_role, parse_daily, pick_wuwa_role,
+};
+use super::battle::{
+    parse_base_data, parse_challenge_details, parse_matrix_detail, parse_matrix_index,
+    parse_role_data, parse_role_detail, parse_slash_detail, parse_slash_index, parse_tower_detail,
+    parse_tower_index,
 };
 use super::config::{
     DailySnapshot, KurobbsConfig, config_path, load_config, load_snapshot, save_config,
@@ -19,6 +27,11 @@ use super::config::{
 use super::http::{HttpRequest, Transport, decode_form, encode_form};
 use super::login::{handle_login_http, run_login_server};
 use super::model::{DailyData, GameRole};
+use super::score::{
+    EchoScore, EchoWeights, PanelScoreParams, PanelStats, StatProp, config_code, echo_grade,
+    energy_factor, panel_grade, panel_score, ratio_grade, score_echo, select_weight,
+    stat_raw_score, total_echo_grade, total_echo_score,
+};
 
 const DAILY_FIXTURE: &str = include_str!("fixtures/daily.json");
 const DAILY_REAL_FIXTURE: &str = include_str!("fixtures/daily_real.json");
@@ -532,6 +545,561 @@ fn login_server_times_out() {
 
 fn json_fixture() -> Value {
     serde_json::from_str(DAILY_FIXTURE).unwrap()
+}
+
+fn fixture_value(name: &str) -> Value {
+    let text = match name {
+        "base_data.json" => include_str!("fixtures/base_data.json"),
+        "role_data.json" => include_str!("fixtures/role_data.json"),
+        "role_detail.json" => include_str!("fixtures/role_detail.json"),
+        "tower.json" => include_str!("fixtures/tower.json"),
+        "slash.json" => include_str!("fixtures/slash.json"),
+        "matrix.json" => include_str!("fixtures/matrix.json"),
+        "challenge.json" => include_str!("fixtures/challenge.json"),
+        other => panic!("unknown fixture {other}"),
+    };
+    serde_json::from_str(text).unwrap()
+}
+
+#[test]
+fn battle_fixtures_parse_all_models() {
+    let base = parse_base_data(&fixture_value("base_data.json")).unwrap();
+    assert_eq!(base.name, "测试漂泊者");
+    assert_eq!(base.id, 100000001);
+    assert_eq!(base.level, Some(80));
+    assert_eq!(base.world_level, Some(8));
+    assert_eq!(base.box_list.as_ref().unwrap()[0].as_ref().unwrap().num, 12);
+    assert_eq!(
+        base.treasure_box_list.as_ref().unwrap()[0]
+            .as_ref()
+            .unwrap()
+            .name,
+        "潮汐之遗"
+    );
+    assert!(base.is_full());
+
+    let role_data = parse_role_data(&fixture_value("role_data.json")).unwrap();
+    assert_eq!(role_data.role_list.len(), 2);
+    assert_eq!(role_data.role_list[0].role_name, "测试角色");
+    assert_eq!(role_data.show_to_guest, Some(true));
+
+    let detail = parse_role_detail(&fixture_value("role_detail.json")).unwrap();
+    assert_eq!(detail.role.role_name, "测试角色");
+    assert_eq!(detail.weapon_data.weapon.weapon_name, "测试专武");
+    assert_eq!(detail.chain_count(), 2);
+    assert_eq!(detail.chain_name(), "二链");
+    assert_eq!(detail.skill_level("常态攻击"), 9);
+    assert_eq!(detail.skill_level("共鸣解放"), 7);
+    assert_eq!(detail.skill_level("不存在"), 0);
+    let phantom_list = detail
+        .phantom_data
+        .as_ref()
+        .unwrap()
+        .equip_phantom_list
+        .as_ref()
+        .unwrap();
+    assert_eq!(phantom_list.len(), 2);
+    assert!(phantom_list[1].is_none());
+    let phantom = phantom_list[0].as_ref().unwrap();
+    assert_eq!(phantom.cost, 4);
+    assert_eq!(phantom.main_props.as_ref().unwrap().len(), 2);
+    assert_eq!(phantom.all_props().len(), 7);
+    assert_eq!(detail.active_branch_id, 2);
+    assert_eq!(detail.role_attribute_list.len(), 1);
+    assert_eq!(detail.role_attribute_list[0].attribute_name, "暴击");
+    assert_eq!(detail.role_attribute_list[0].attribute_value, "50%");
+
+    let tower_index = parse_tower_index(&fixture_value("tower.json")).unwrap();
+    assert!(tower_index.is_unlock);
+    assert_eq!(tower_index.season_end_time, Some(1768000000));
+    let tower_detail = parse_tower_detail(&fixture_value("tower.json")).unwrap();
+    assert_eq!(tower_detail.difficulty_list.as_ref().unwrap().len(), 2);
+    let floor = &tower_detail.difficulty_list.as_ref().unwrap()[0].tower_area_list[0]
+        .floor_list
+        .as_ref()
+        .unwrap()[0];
+    assert_eq!(floor.role_list.as_ref().unwrap()[0].role_id, 1603);
+    assert_eq!(
+        floor.role_list.as_ref().unwrap()[0].skill_branch_index,
+        Some(2)
+    );
+
+    let slash_index = parse_slash_index(&fixture_value("slash.json")).unwrap();
+    assert!(slash_index.is_unlock);
+    let slash_detail = parse_slash_detail(&fixture_value("slash.json")).unwrap();
+    let challenge = &slash_detail.difficulty_list[0].challenge_list[0];
+    assert_eq!(challenge.half_list.len(), 1);
+    assert_eq!(challenge.half_list[0].buff_name, "测试增益");
+    assert_eq!(challenge.half_list[0].role_list[0].role_id, 1603);
+    assert_eq!(challenge.rank_grade(), "ss");
+    assert_eq!(slash_detail.difficulty_list[0].all_score, 5500);
+
+    let matrix_index = parse_matrix_index(&fixture_value("matrix.json")).unwrap();
+    assert!(matrix_index.is_unlock);
+    let matrix_detail = parse_matrix_detail(&fixture_value("matrix.json")).unwrap();
+    assert_eq!(matrix_detail.mode_details[0].mode_id, 1);
+    assert_eq!(matrix_detail.mode_details[0].boss_count, Some(10));
+    assert_eq!(
+        matrix_detail.mode_details[0].teams[0].buffs[0].buff_name,
+        "测试buff"
+    );
+    assert_eq!(matrix_detail.mode_details[1].mode_id, 0);
+    assert!(!matrix_detail.mode_details[1].has_record);
+
+    let challenge = parse_challenge_details(&fixture_value("challenge.json")).unwrap();
+    assert!(challenge.is_unlock && challenge.open);
+    let records = &challenge.challenge_info["1"];
+    assert_eq!(records[0].boss_name, "测试BOSS");
+    assert_eq!(records[0].pass_time, 95);
+    assert_eq!(records[0].roles.as_ref().unwrap()[0].role_name, "测试角色");
+}
+
+#[test]
+fn new_endpoints_use_expected_paths_forms_and_headers() {
+    let transport = MockTransport::new(|request| {
+        let path = request.url.trim_start_matches("https://api.kurobbs.com");
+        let fixture = match path {
+            BASE_DATA_PATH => "base_data.json",
+            ROLE_DATA_PATH => "role_data.json",
+            ROLE_DETAIL_PATH => "role_detail.json",
+            TOWER_INDEX_PATH | TOWER_DETAIL_PATH => "tower.json",
+            SLASH_INDEX_PATH | SLASH_DETAIL_PATH => "slash.json",
+            MATRIX_INDEX_PATH | MATRIX_DETAIL_PATH => "matrix.json",
+            CHALLENGE_DETAIL_PATH => "challenge.json",
+            other => panic!("unexpected path {other}"),
+        };
+        Ok(json!({"code": 0, "msg": "ok", "data": fixture_value(fixture)}).to_string())
+    });
+    let client = KuroClient::new(&transport);
+    let mut b_at = "bat-value".to_string();
+    client
+        .fetch_base_data("tok", &mut b_at, "100000001", "srv")
+        .unwrap();
+    client
+        .fetch_role_data("tok", &mut b_at, "100000001", "srv")
+        .unwrap();
+    let detail = client
+        .fetch_role_detail("tok", &mut b_at, "1603", "100000001", "srv")
+        .unwrap();
+    assert_eq!(detail.role.role_id, 1603);
+    client
+        .fetch_tower_index("tok", &mut b_at, "100000001", "srv")
+        .unwrap();
+    client
+        .fetch_tower_detail("tok", &mut b_at, "100000001", "srv")
+        .unwrap();
+    client
+        .fetch_slash_index("tok", &mut b_at, "100000001", "srv")
+        .unwrap();
+    client
+        .fetch_slash_detail("tok", &mut b_at, "100000001", "srv")
+        .unwrap();
+    client
+        .fetch_matrix_index("tok", &mut b_at, "100000001", "srv")
+        .unwrap();
+    client
+        .fetch_matrix_detail("tok", &mut b_at, "100000001", "srv")
+        .unwrap();
+    let challenge = client
+        .fetch_challenge_details("tok", &mut b_at, "100000001", "srv")
+        .unwrap();
+    assert_eq!(challenge.challenge_info.len(), 1);
+
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 10);
+    for request in &requests {
+        let form = form_map(&request.form);
+        assert_eq!(form.get("gameId").map(String::as_str), Some("3"));
+        assert_eq!(form.get("serverId").map(String::as_str), Some("srv"));
+        assert_eq!(form.get("roleId").map(String::as_str), Some("100000001"));
+        assert_eq!(header(request, "source"), Some("ios"));
+        assert_eq!(header(request, "token"), Some("tok"));
+        assert_eq!(header(request, "b-at"), Some("bat-value"));
+        assert!(header(request, "devCode").is_some());
+        assert!(
+            header(request, "User-Agent")
+                .unwrap()
+                .contains("KuroGameBox")
+        );
+        assert_eq!(
+            form.len(),
+            if request.url.ends_with(ROLE_DETAIL_PATH) {
+                6
+            } else {
+                3
+            }
+        );
+    }
+    let detail_req = requests
+        .iter()
+        .find(|request| request.url.ends_with(ROLE_DETAIL_PATH))
+        .unwrap();
+    let form = form_map(&detail_req.form);
+    assert_eq!(form.get("id").map(String::as_str), Some("1603"));
+    assert_eq!(form.get("channelId").map(String::as_str), Some("19"));
+    assert_eq!(form.get("countryCode").map(String::as_str), Some("1"));
+}
+
+#[test]
+fn new_endpoint_refreshes_b_at_once_on_10903() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    CALLS.store(0, Ordering::SeqCst);
+    let transport = MockTransport::new(|request| {
+        if request.url.ends_with("/aki/roleBox/requestToken") {
+            let form = form_map(&request.form);
+            assert_eq!(form.get("roleId").map(String::as_str), Some("100000001"));
+            assert_eq!(form.get("serverId").map(String::as_str), Some("srv"));
+            assert_eq!(header(request, "b-at"), Some(""));
+            return Ok(json!({"code": 0, "data": {"accessToken": "fresh-bat"}}).to_string());
+        }
+        assert!(request.url.ends_with(TOWER_DETAIL_PATH));
+        let call = CALLS.fetch_add(1, Ordering::SeqCst);
+        if call == 0 {
+            assert_eq!(header(request, "b-at"), Some("stale-bat"));
+            return Ok(json!({"code": CODE_BAT_EXPIRED, "msg": "数据令牌已失效"}).to_string());
+        }
+        assert_eq!(header(request, "b-at"), Some("fresh-bat"));
+        Ok(json!({"code": 0, "data": fixture_value("tower.json")}).to_string())
+    });
+    let client = KuroClient::new(&transport);
+    let mut b_at = "stale-bat".to_string();
+    let report = client
+        .fetch_tower_detail("tok", &mut b_at, "100000001", "srv")
+        .unwrap();
+    assert!(report.is_unlock);
+    assert_eq!(b_at, "fresh-bat");
+    assert_eq!(CALLS.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn new_endpoints_map_220_and_geetest_errors() {
+    let expired_transport = MockTransport::new(|_| {
+        Ok(json!({"code": CODE_TOKEN_EXPIRED, "msg": "登录已过期", "data": null}).to_string())
+    });
+    let client = KuroClient::new(&expired_transport);
+    let mut b_at = "bat".to_string();
+    let error = client
+        .fetch_base_data("tok", &mut b_at, "100000001", "srv")
+        .unwrap_err();
+    assert_eq!(error, KuroError::TokenExpired);
+
+    let captcha_transport = MockTransport::new(|_| {
+        Ok(json!({"code": 0, "msg": "ok", "data": {"geeTest": true}}).to_string())
+    });
+    let client = KuroClient::new(&captcha_transport);
+    let error = client
+        .fetch_challenge_details("tok", &mut b_at, "100000001", "srv")
+        .unwrap_err();
+    assert_eq!(error, KuroError::CaptchaRequired);
+}
+
+fn scoring_weights() -> EchoWeights {
+    let mut weights = EchoWeights::default();
+    weights.main_cost1.insert("攻击%".into(), 0.4);
+    weights.main_cost3.insert("攻击".into(), 0.025);
+    weights.main_cost3.insert("攻击%".into(), 0.275);
+    weights.main_cost3.insert("属性伤害加成".into(), 0.275);
+    weights.main_cost4.insert("攻击".into(), 0.025);
+    weights.main_cost4.insert("攻击%".into(), 0.275);
+    weights.main_cost4.insert("暴击".into(), 0.5);
+    weights.main_cost4.insert("暴击伤害".into(), 0.25);
+    weights.sub.insert("攻击".into(), 0.1);
+    weights.sub.insert("攻击%".into(), 1.1);
+    weights.sub.insert("暴击".into(), 2.0);
+    weights.sub.insert("暴击伤害".into(), 1.0);
+    weights.sub.insert("技能伤害加成".into(), 1.1);
+    weights.sub.insert("共鸣效率".into(), 0.15);
+    weights.skill = [0.65, 0.0, 0.0, 0.25];
+    weights.max_raw.insert(1, 76.254);
+    weights.max_raw.insert(3, 79.804);
+    weights.max_raw.insert(4, 83.804);
+    weights
+}
+
+#[test]
+fn panel_and_echo_grade_thresholds_match_rules() {
+    assert_eq!(panel_grade(130.0), "sss");
+    assert_eq!(panel_grade(125.0), "sss");
+    assert_eq!(panel_grade(124.99), "ss");
+    assert_eq!(panel_grade(115.0), "ss");
+    assert_eq!(panel_grade(114.99), "s");
+    assert_eq!(panel_grade(105.0), "s");
+    assert_eq!(panel_grade(104.99), "a");
+    assert_eq!(panel_grade(90.0), "a");
+    assert_eq!(panel_grade(89.99), "b");
+    assert_eq!(panel_grade(72.0), "b");
+    assert_eq!(panel_grade(71.99), "c");
+    assert_eq!(panel_grade(0.0), "c");
+
+    assert_eq!(echo_grade(23.99), "c");
+    assert_eq!(echo_grade(24.0), "b");
+    assert_eq!(echo_grade(30.0), "a");
+    assert_eq!(echo_grade(35.0), "s");
+    assert_eq!(echo_grade(39.0), "ss");
+    assert_eq!(echo_grade(42.0), "sss");
+    assert_eq!(echo_grade(49.95), "sss");
+    assert_eq!(echo_grade(50.0), "sss");
+
+    assert_eq!(total_echo_grade(119.99), "c");
+    assert_eq!(total_echo_grade(120.0), "b");
+    assert_eq!(total_echo_grade(150.0), "a");
+    assert_eq!(total_echo_grade(175.0), "s");
+    assert_eq!(total_echo_grade(195.0), "ss");
+    assert_eq!(total_echo_grade(210.0), "sss");
+    assert_eq!(total_echo_grade(250.0), "sss");
+    assert_eq!(ratio_grade(0.0), "c");
+}
+
+#[test]
+fn echo_scoring_and_entry_rules_match_facts() {
+    let weights = scoring_weights();
+    assert_eq!(
+        stat_raw_score(
+            3,
+            &StatProp::new("湮灭伤害加成", "30%"),
+            true,
+            &weights,
+            Some("湮灭")
+        ),
+        8.25
+    );
+    assert_eq!(
+        stat_raw_score(
+            3,
+            &StatProp::new("湮灭伤害加成", "30%"),
+            true,
+            &weights,
+            Some("冷凝")
+        ),
+        0.0
+    );
+    assert_eq!(
+        stat_raw_score(
+            3,
+            &StatProp::new("属性伤害加成", "30%"),
+            true,
+            &weights,
+            None
+        ),
+        8.25
+    );
+    assert_eq!(
+        stat_raw_score(4, &StatProp::new("暴击", "22%"), true, &weights, None),
+        11.0
+    );
+    assert_eq!(
+        stat_raw_score(1, &StatProp::new("攻击%", "18%"), true, &weights, None),
+        7.2
+    );
+    assert_eq!(
+        stat_raw_score(4, &StatProp::new("暴击", "6.3%"), false, &weights, None),
+        12.6
+    );
+    assert!(
+        (stat_raw_score(
+            4,
+            &StatProp::new("普攻伤害加成", "6.4%"),
+            false,
+            &weights,
+            None
+        ) - 4.576)
+            .abs()
+            < 1e-9
+    );
+    assert!(
+        (stat_raw_score(
+            4,
+            &StatProp::new("共鸣解放伤害加成", "6.4%"),
+            false,
+            &weights,
+            None
+        ) - 1.76)
+            .abs()
+            < 1e-9
+    );
+    assert_eq!(
+        stat_raw_score(
+            4,
+            &StatProp::new("重击伤害加成", "6.4%"),
+            false,
+            &weights,
+            None
+        ),
+        0.0
+    );
+    assert!(
+        (stat_raw_score(
+            4,
+            &StatProp::new("技能伤害加成", "6.4%"),
+            false,
+            &weights,
+            None
+        ) - 7.04)
+            .abs()
+            < 1e-9
+    );
+    assert_eq!(
+        stat_raw_score(
+            4,
+            &StatProp::new("属性伤害加成", "30%"),
+            false,
+            &weights,
+            None
+        ),
+        0.0
+    );
+    assert_eq!(
+        stat_raw_score(4, &StatProp::new("未知词条", "10%"), false, &weights, None),
+        0.0
+    );
+
+    let mains = [
+        StatProp::new("暴击伤害", "44%"),
+        StatProp::new("攻击", "100"),
+    ];
+    let subs = [
+        StatProp::new("暴击", "6.3%"),
+        StatProp::new("暴击", "6.3%"),
+        StatProp::new("暴击伤害", "12.6%"),
+        StatProp::new("攻击%", "6.4%"),
+        StatProp::new("技能伤害加成", "6.4%"),
+        StatProp::new("共鸣效率", "6.8%"),
+        StatProp::new("生命", "320"),
+    ];
+    let score = score_echo(4, &mains, &subs, &weights, None).unwrap();
+    assert!((score.raw - 66.4).abs() < 1e-9);
+    assert_eq!(score.score, 39.61);
+    assert_eq!(score.grade, "ss");
+    assert_eq!(score.main.len(), 2);
+    assert_eq!(score.sub.len(), 7);
+    assert_eq!(score.main[0].scaled, 6.56);
+    assert_eq!(score.sub[0].scaled, 7.51);
+    assert_eq!(score.sub[6].scaled, 0.0);
+
+    assert!(score_echo(2, &mains, &subs, &weights, None).is_none());
+}
+
+#[test]
+fn total_echo_score_caps_single_and_total() {
+    let echo = |score: f64| EchoScore {
+        raw: 0.0,
+        score,
+        grade: "c",
+        main: Vec::new(),
+        sub: Vec::new(),
+    };
+    assert_eq!(total_echo_score(&[echo(49.96)]), 50.0);
+    assert_eq!(total_echo_score(&[echo(49.94)]), 49.94);
+    assert_eq!(
+        total_echo_score(&[
+            echo(50.0),
+            echo(50.0),
+            echo(50.0),
+            echo(50.0),
+            echo(50.0),
+            echo(50.0)
+        ]),
+        250.0
+    );
+    assert_eq!(
+        total_echo_score(&[
+            echo(42.03),
+            echo(42.03),
+            echo(42.03),
+            echo(42.03),
+            echo(42.03)
+        ]),
+        210.15
+    );
+}
+
+#[test]
+fn conditional_weight_selection_prefers_matching_code() {
+    let mut entries = BTreeMap::new();
+    entries.insert("1603".to_string(), "cw_unconditional".to_string());
+    entries.insert("1603[00,61]".to_string(), "cw_conditional".to_string());
+    entries.insert("1102[00]".to_string(), "cw_other".to_string());
+    entries.insert("1501".to_string(), "cw_rover".to_string());
+
+    assert_eq!(
+        select_weight(&entries, "1603", Some("61")),
+        Some("cw_conditional")
+    );
+    assert_eq!(
+        select_weight(&entries, "1603", Some("00")),
+        Some("cw_conditional")
+    );
+    assert_eq!(
+        select_weight(&entries, "1603", Some("20")),
+        Some("cw_unconditional")
+    );
+    assert_eq!(
+        select_weight(&entries, "1603", None),
+        Some("cw_unconditional")
+    );
+    assert_eq!(select_weight(&entries, "1102", Some("61")), None);
+    assert_eq!(
+        select_weight(&entries, "1102", Some("00")),
+        Some("cw_other")
+    );
+    assert_eq!(select_weight(&entries, "9999", Some("00")), None);
+    assert_eq!(select_weight(&entries, "1502", None), Some("cw_rover"));
+    assert_eq!(
+        select_weight(&entries, "1501", Some("00")),
+        Some("cw_rover")
+    );
+
+    assert_eq!(config_code(2, 1, true), "21");
+    assert_eq!(config_code(2, 1, false), "20");
+    assert_eq!(config_code(8, 9, true), "65");
+    assert_eq!(config_code(0, 9, false), "00");
+}
+
+#[test]
+fn energy_factor_anchors_and_panel_score_follow_rules() {
+    let params = PanelScoreParams::default();
+    assert!((energy_factor(0.0, &params) - 0.7).abs() < 1e-9);
+    assert!((energy_factor(100.0, &params) - 0.7).abs() < 1e-9);
+    assert!((energy_factor(110.0, &params) - 0.8).abs() < 1e-9);
+    assert!((energy_factor(120.0, &params) - 1.0).abs() < 1e-9);
+    assert!((energy_factor(125.0, &params) - 1.025).abs() < 1e-9);
+    assert!((energy_factor(200.0, &params) - 1.025).abs() < 1e-9);
+
+    let target = PanelStats {
+        base_main: 1000.0,
+        main_percent: 0.5,
+        main_flat: 0.0,
+        crit_rate: 0.5,
+        crit_dmg: 1.0,
+        elemental_bonus: 0.3,
+        damage_bonus: 0.2,
+        skill_bonuses: [0.0; 4],
+        energy_regen: 120.0,
+    };
+    let full = panel_score(&target, &target, &params);
+    assert_eq!(full.score, 150.0);
+    assert_eq!(full.grade, "sss");
+
+    let mut weaker = target.clone();
+    weaker.crit_rate = 0.25;
+    weaker.crit_dmg = 0.5;
+    let mid = panel_score(&weaker, &target, &params);
+    assert_eq!(mid.score, 112.5);
+    assert_eq!(mid.grade, "s");
+
+    let mut low_energy = weaker.clone();
+    low_energy.energy_regen = 100.0;
+    let low = panel_score(&low_energy, &target, &params);
+    assert_eq!(low.score, 78.75);
+    assert_eq!(low.grade, "b");
+
+    let mut over = target.clone();
+    over.crit_rate = 1.0;
+    assert_eq!(panel_score(&over, &target, &params).score, 150.0);
+
+    over.base_main = f64::NAN;
+    assert_eq!(panel_score(&over, &target, &params).score, 0.0);
 }
 
 fn form_map(form: &[(String, String)]) -> std::collections::BTreeMap<String, String> {

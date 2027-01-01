@@ -1,0 +1,35 @@
+{
+  "isUnlock": true,
+  "seasonEndTime": 1768000000,
+  "difficultyList": [
+    {
+      "allScore": 5500,
+      "difficulty": 1,
+      "difficultyName": "禁忌海域",
+      "homePageBG": "",
+      "maxScore": 12000,
+      "teamIcon": "",
+      "challengeList": [
+        {
+          "challengeId": 1,
+          "challengeName": "海妖葬地",
+          "halfList": [
+            null,
+            {
+              "buffDescription": "",
+              "buffIcon": "",
+              "buffName": "测试增益",
+              "buffQuality": 5,
+              "roleList": [
+                {"iconUrl": "", "roleId": 1603, "skillBranchIndex": 2}
+              ],
+              "score": 5500
+            }
+          ],
+          "rank": "SS",
+          "score": 5500
+        }
+      ]
+    }
+  ]
+}
