@@ -29,7 +29,7 @@ use crate::model::{
     ResourceTier, UpdateCheck, friendly_error,
 };
 use crate::motion;
-use crate::onboarding::OnboardingState;
+use crate::onboarding_state::OnboardingState;
 use crate::runtime::{self, SetupOptions};
 use crate::theme::{
     Palette, builtin_theme, extract_palette, fallback_palette, palette_from_rgb,

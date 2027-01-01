@@ -4,6 +4,7 @@ mod bezier;
 mod clean;
 mod cli;
 mod components;
+mod config_parse;
 mod format;
 mod home;
 mod icons;
@@ -13,14 +14,18 @@ mod modal;
 mod model;
 mod motion;
 mod onboarding;
+mod onboarding_state;
 mod ops;
+mod paths;
 mod progress;
+mod release;
 mod render;
 mod runtime;
 mod settings;
 mod theme;
 mod transfer;
 mod wallpaper;
+mod wallpaper_keys;
 
 use gpui_kit::*;
 

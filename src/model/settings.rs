@@ -1,10 +1,11 @@
 use std::collections::BTreeSet;
-use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+pub use crate::paths::settings_path;
 
 pub const SERVERS: [ServerSpec; 3] = [
     ServerSpec {
@@ -194,7 +195,12 @@ impl AppSettings {
         }
         if let Some(key) = self.wallpaper.clone() {
             let pack = crate::wallpaper::status();
-            let available = crate::ops::available_wallpaper_keys_for(self, &pack);
+            let available = crate::wallpaper_keys::available_wallpaper_keys_for(
+                &self.wallpaper_source,
+                self.custom_wallpaper_kind.as_deref(),
+                self.custom_wallpaper_path.as_deref(),
+                &pack,
+            );
             if !available.iter().any(|candidate| candidate == &key) {
                 self.wallpaper = None;
             }
@@ -361,14 +367,14 @@ fn prepare_typed_config_value(key: &str, value: Value) -> Result<Value, String> 
         let raw = value
             .as_str()
             .ok_or_else(|| format!("配置值无效（{key}）：应为字符串"))?;
-        crate::runtime::parse_env_vars(raw)
+        crate::config_parse::parse_env_vars(raw)
             .map_err(|error| format!("配置值无效（{key}）：{error}"))?;
     }
     if key == "resolution" {
         let raw = value
             .as_str()
             .ok_or_else(|| format!("配置值无效（{key}）：应为字符串"))?;
-        crate::runtime::parse_resolution(raw)
+        crate::config_parse::parse_resolution(raw)
             .map_err(|error| format!("配置值无效（{key}）：{error}"))?;
     }
     Ok(value)
@@ -492,22 +498,7 @@ pub fn load_system_fonts() -> Vec<String> {
     families.into_iter().collect()
 }
 
-pub fn settings_path() -> PathBuf {
-    if let Some(path) = env::var_os("WW_LAUNCHER_CONFIG").filter(|value| !value.is_empty()) {
-        return PathBuf::from(path);
-    }
-    let base = env::var_os("XDG_CONFIG_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let home = env::var_os("HOME")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("."));
-            home.join(".config")
-        });
-    base.join("ww-launcher").join("settings.json")
-}
+
 
 pub fn edit_value(value: &Value) -> String {
     match value {

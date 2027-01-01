@@ -74,6 +74,7 @@ mod proton;
 mod tests;
 
 pub(crate) use paths::*;
+pub(crate) use crate::config_parse::{parse_env_vars, parse_resolution, shell_split};
 pub(crate) use prefix::*;
 pub(crate) use process::*;
 pub(crate) use proton::*;

@@ -8,7 +8,7 @@ use super::super::support::{
     checkpoint_path, load_settings, resolve_optional_game_dir, runtime_json, spawn_backend,
 };
 use super::super::types::{CliError, Global};
-use crate::about;
+use crate::release;
 use crate::runtime;
 use crate::wallpaper;
 
@@ -142,13 +142,13 @@ pub(crate) fn execute_paths(global: &Global, open: bool, target: Option<&str>) -
 }
 
 pub(crate) fn execute_self_update() -> Result<Value, CliError> {
-    let latest = about::fetch_latest_release_tag().map_err(CliError::runtime)?;
+    let latest = release::fetch_latest_release_tag().map_err(CliError::runtime)?;
     let current = env!("CARGO_PKG_VERSION");
     Ok(json!({
         "current": current,
         "latest": latest,
-        "update_available": about::is_newer_version(&latest, current),
-        "release_url": about::RELEASES_URL,
+        "update_available": release::is_newer_version(&latest, current),
+        "release_url": release::RELEASES_URL,
     }))
 }
 

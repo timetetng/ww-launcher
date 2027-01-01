@@ -641,7 +641,7 @@ impl LauncherView {
                 self.launcher_update_busy = false;
                 self.launcher_update = Some(match result {
                     Ok(tag) => {
-                        if crate::about::is_newer_version(&tag, env!("CARGO_PKG_VERSION")) {
+                        if crate::release::is_newer_version(&tag, env!("CARGO_PKG_VERSION")) {
                             LauncherUpdateInfo::Available(tag)
                         } else {
                             LauncherUpdateInfo::UpToDate(tag)

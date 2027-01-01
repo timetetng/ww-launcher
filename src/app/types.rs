@@ -17,7 +17,7 @@ use crate::logging::LogTone;
 use crate::model::{
     AppSettings, CleanCategory, ConfigSnapshot, LogLookup, RealStatus, ResourceTier, UpdateCheck,
 };
-use crate::onboarding::OnboardingState;
+use crate::onboarding_state::OnboardingState;
 use crate::progress::ProgressView;
 use crate::runtime;
 use crate::theme::Palette;

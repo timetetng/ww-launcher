@@ -8,7 +8,7 @@ use crate::model::{
     APPLY_POLICY_IMMEDIATE, APPLY_POLICY_WAIT, AppSettings, CleanCategory, RealStatus,
     ResourceTier, UpdateCheck,
 };
-use crate::wallpaper::{self, CustomImage, WallpaperPackItem, WallpaperPackStatus};
+use crate::wallpaper::{self, CustomImage, WallpaperPackStatus};
 
 pub fn unix_now() -> f64 {
     SystemTime::now()
@@ -178,62 +178,25 @@ pub fn prepare_custom_wallpaper(
     Ok((next, images))
 }
 
-pub const BUILTIN_WALLPAPER_KEYS: [&str; 3] = ["night", "jade", "amber"];
-
-pub fn installed_wallpaper_pack_items(
-    pack: &WallpaperPackStatus,
-) -> Option<Vec<&WallpaperPackItem>> {
-    if pack.installed_count > 0 {
-        let mut items: Vec<&WallpaperPackItem> =
-            pack.items.iter().filter(|item| item.installed).collect();
-        items.sort_by_key(|item| item.order);
-        Some(items)
-    } else {
-        None
-    }
-}
-
-pub fn available_wallpaper_keys(pack: &WallpaperPackStatus) -> Vec<String> {
-    match installed_wallpaper_pack_items(pack) {
-        Some(items) => items
-            .into_iter()
-            .map(|item| format!("pack:{}", item.id))
-            .collect(),
-        None => BUILTIN_WALLPAPER_KEYS
-            .iter()
-            .map(|key| (*key).to_string())
-            .collect(),
-    }
-}
+pub use crate::wallpaper_keys::{available_wallpaper_keys, installed_wallpaper_pack_items};
 
 pub fn custom_wallpaper_keys(settings: &AppSettings) -> Vec<String> {
-    wallpaper::collect_custom_images(
+    crate::wallpaper_keys::custom_wallpaper_keys(
         settings.custom_wallpaper_kind.as_deref(),
         settings.custom_wallpaper_path.as_deref(),
     )
-    .into_iter()
-    .map(|image| format!("custom:{}", image.path.display()))
-    .collect()
 }
 
 pub fn available_wallpaper_keys_for(
     settings: &AppSettings,
     pack: &WallpaperPackStatus,
 ) -> Vec<String> {
-    let official = available_wallpaper_keys(pack);
-    let custom = custom_wallpaper_keys(settings);
-    let mut keys = Vec::new();
-    let (first, second) = if settings.wallpaper_source == "custom" && !custom.is_empty() {
-        (custom, official)
-    } else {
-        (official, custom)
-    };
-    for key in first.into_iter().chain(second) {
-        if !keys.contains(&key) {
-            keys.push(key);
-        }
-    }
-    keys
+    crate::wallpaper_keys::available_wallpaper_keys_for(
+        &settings.wallpaper_source,
+        settings.custom_wallpaper_kind.as_deref(),
+        settings.custom_wallpaper_path.as_deref(),
+        pack,
+    )
 }
 
 pub fn clear_custom_wallpaper(settings: &mut AppSettings) {
@@ -259,6 +222,7 @@ pub fn delete_clean_targets(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wallpaper::WallpaperPackItem;
 
     fn update(available: bool, cached: bool, predownload: bool, end: Option<f64>) -> UpdateCheck {
         UpdateCheck {

@@ -15,21 +15,7 @@ use super::paths::{
 use crate::wallpaper;
 
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum OnboardingBranch {
-    Existing,
-    New,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct OnboardingState {
-    pub step: u8,
-    pub branch: Option<OnboardingBranch>,
-    pub picked_dir: Option<String>,
-    pub use_picked: bool,
-    pub note: String,
-    pub error: Option<String>,
-}
+pub(crate) use crate::onboarding_state::{OnboardingBranch, OnboardingState};
 
 impl LauncherView {
     pub fn onboarding_locked(&self) -> bool {
