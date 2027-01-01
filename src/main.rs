@@ -13,7 +13,6 @@ mod modal;
 mod model;
 mod motion;
 mod onboarding;
-mod onboarding_paths;
 mod ops;
 mod progress;
 mod render;
