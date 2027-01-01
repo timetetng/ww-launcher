@@ -94,6 +94,12 @@ impl From<String> for KuroError {
     }
 }
 
+#[derive(Clone, Copy)]
+enum AuthMode {
+    WithToken,
+    BoxOnly,
+}
+
 pub struct KuroClient<'a> {
     transport: &'a dyn Transport,
     base_url: String,
@@ -245,8 +251,15 @@ impl<'a> KuroClient<'a> {
         role_id: &str,
         server_id: &str,
     ) -> Result<BaseData, KuroError> {
-        let data =
-            self.fetch_game_value(BASE_DATA_PATH, token, b_at, role_id, server_id, Vec::new())?;
+        let data = self.fetch_game_value(
+            BASE_DATA_PATH,
+            token,
+            b_at,
+            role_id,
+            server_id,
+            Vec::new(),
+            AuthMode::BoxOnly,
+        )?;
         parse_base_data(&data)
     }
 
@@ -257,8 +270,15 @@ impl<'a> KuroClient<'a> {
         role_id: &str,
         server_id: &str,
     ) -> Result<RoleData, KuroError> {
-        let data =
-            self.fetch_game_value(ROLE_DATA_PATH, token, b_at, role_id, server_id, Vec::new())?;
+        let data = self.fetch_game_value(
+            ROLE_DATA_PATH,
+            token,
+            b_at,
+            role_id,
+            server_id,
+            Vec::new(),
+            AuthMode::BoxOnly,
+        )?;
         parse_role_data(&data)
     }
 
@@ -277,6 +297,7 @@ impl<'a> KuroClient<'a> {
             role_id,
             server_id,
             vec![("channelId", "19"), ("countryCode", "1"), ("id", char_id)],
+            AuthMode::BoxOnly,
         )?;
         parse_role_detail(&data)
     }
@@ -295,6 +316,7 @@ impl<'a> KuroClient<'a> {
             role_id,
             server_id,
             Vec::new(),
+            AuthMode::BoxOnly,
         )?;
         parse_tower_index(&data)
     }
@@ -313,6 +335,7 @@ impl<'a> KuroClient<'a> {
             role_id,
             server_id,
             Vec::new(),
+            AuthMode::BoxOnly,
         )?;
         parse_tower_detail(&data)
     }
@@ -331,6 +354,7 @@ impl<'a> KuroClient<'a> {
             role_id,
             server_id,
             Vec::new(),
+            AuthMode::BoxOnly,
         )?;
         parse_slash_index(&data)
     }
@@ -349,6 +373,7 @@ impl<'a> KuroClient<'a> {
             role_id,
             server_id,
             Vec::new(),
+            AuthMode::BoxOnly,
         )?;
         parse_slash_detail(&data)
     }
@@ -367,6 +392,7 @@ impl<'a> KuroClient<'a> {
             role_id,
             server_id,
             Vec::new(),
+            AuthMode::BoxOnly,
         )?;
         parse_matrix_index(&data)
     }
@@ -385,6 +411,7 @@ impl<'a> KuroClient<'a> {
             role_id,
             server_id,
             Vec::new(),
+            AuthMode::BoxOnly,
         )?;
         parse_matrix_detail(&data)
     }
@@ -403,6 +430,7 @@ impl<'a> KuroClient<'a> {
             role_id,
             server_id,
             Vec::new(),
+            AuthMode::BoxOnly,
         )?;
         parse_challenge_details(&data)
     }
@@ -415,6 +443,7 @@ impl<'a> KuroClient<'a> {
         role_id: &str,
         server_id: &str,
         extra: Vec<(&str, &str)>,
+        auth: AuthMode,
     ) -> Result<Value, KuroError> {
         if b_at.trim().is_empty() {
             *b_at = self.request_b_at(token, role_id, server_id)?;
@@ -426,7 +455,10 @@ impl<'a> KuroClient<'a> {
                 ("roleId", role_id),
             ];
             form.extend(extra.iter().copied());
-            let headers = self.game_headers(token, b_at_value);
+            let headers = match auth {
+                AuthMode::WithToken => self.game_headers(token, b_at_value),
+                AuthMode::BoxOnly => self.box_headers(b_at_value),
+            };
             let body = self.post(path, headers, form)?;
             let envelope = parse_envelope(&body)?;
             Ok(envelope.data)
@@ -441,14 +473,24 @@ impl<'a> KuroClient<'a> {
         }
     }
 
-    fn game_headers<'b>(&self, token: &'b str, b_at: &'b str) -> Vec<(&'static str, &'b str)> {
+    fn base_headers<'b>(&self, b_at: &'b str) -> Vec<(&'static str, &'b str)> {
         vec![
             ("source", "ios"),
             ("User-Agent", IOS_USER_AGENT),
             ("devCode", DEFAULT_DEV_CODE),
-            ("token", token),
+            ("did", ""),
             ("b-at", b_at),
         ]
+    }
+
+    fn game_headers<'b>(&self, token: &'b str, b_at: &'b str) -> Vec<(&'static str, &'b str)> {
+        let mut headers = self.base_headers(b_at);
+        headers.push(("token", token));
+        headers
+    }
+
+    fn box_headers<'b>(&self, b_at: &'b str) -> Vec<(&'static str, &'b str)> {
+        self.base_headers(b_at)
     }
 
     fn headers_with_b_at<'b>(&self, token: &'b str, b_at: &'b str) -> Vec<(&'static str, &'b str)> {
@@ -516,6 +558,7 @@ pub fn fetch_daily_with_refresh(
         role_id,
         server_id,
         vec![("type", "2"), ("sizeType", "1")],
+        AuthMode::WithToken,
     )?;
     parse_daily(&data)
 }

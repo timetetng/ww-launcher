@@ -202,6 +202,8 @@ pub struct WeaponData {
     pub breach: Option<i64>,
     #[serde(default)]
     pub reson_level: Option<i64>,
+    #[serde(default)]
+    pub main_prop_list: Option<Vec<Props>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -343,6 +345,8 @@ pub struct RoleDetail {
     pub phantom_data: Option<EquipPhantomData>,
     #[serde(default)]
     pub equip_phantom_add_prop_list: Option<Vec<Props>>,
+    #[serde(default)]
+    pub equip_phantom_attribute_list: Option<Vec<Props>>,
     #[serde(default)]
     pub skill_list: Vec<SkillData>,
     #[serde(default)]

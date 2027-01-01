@@ -556,6 +556,16 @@ fn fixture_value(name: &str) -> Value {
         "slash.json" => include_str!("fixtures/slash.json"),
         "matrix.json" => include_str!("fixtures/matrix.json"),
         "challenge.json" => include_str!("fixtures/challenge.json"),
+        "base_data_real.json" => include_str!("fixtures/base_data_real.json"),
+        "role_data_real.json" => include_str!("fixtures/role_data_real.json"),
+        "role_detail_real.json" => include_str!("fixtures/role_detail_real.json"),
+        "tower_index_real.json" => include_str!("fixtures/tower_index_real.json"),
+        "tower_detail_real.json" => include_str!("fixtures/tower_detail_real.json"),
+        "slash_index_real.json" => include_str!("fixtures/slash_index_real.json"),
+        "slash_detail_real.json" => include_str!("fixtures/slash_detail_real.json"),
+        "matrix_index_real.json" => include_str!("fixtures/matrix_index_real.json"),
+        "matrix_detail_real.json" => include_str!("fixtures/matrix_detail_real.json"),
+        "challenge_real.json" => include_str!("fixtures/challenge_real.json"),
         other => panic!("unknown fixture {other}"),
     };
     serde_json::from_str(text).unwrap()
@@ -713,7 +723,8 @@ fn new_endpoints_use_expected_paths_forms_and_headers() {
         assert_eq!(form.get("serverId").map(String::as_str), Some("srv"));
         assert_eq!(form.get("roleId").map(String::as_str), Some("100000001"));
         assert_eq!(header(request, "source"), Some("ios"));
-        assert_eq!(header(request, "token"), Some("tok"));
+        assert_eq!(header(request, "token"), None);
+        assert_eq!(header(request, "did"), Some(""));
         assert_eq!(header(request, "b-at"), Some("bat-value"));
         assert!(header(request, "devCode").is_some());
         assert!(
@@ -792,6 +803,68 @@ fn new_endpoints_map_220_and_geetest_errors() {
         .fetch_challenge_details("tok", &mut b_at, "100000001", "srv")
         .unwrap_err();
     assert_eq!(error, KuroError::CaptchaRequired);
+}
+
+#[test]
+fn real_fixtures_parse_all_new_endpoints() {
+    let base = parse_base_data(&fixture_value("base_data_real.json")).unwrap();
+    assert_eq!(base.name, "测试漂泊者");
+    assert_eq!(base.id, 100000001);
+    assert!(base.box_list.is_some());
+
+    let role_data = parse_role_data(&fixture_value("role_data_real.json")).unwrap();
+    assert!(!role_data.role_list.is_empty());
+
+    let detail = parse_role_detail(&fixture_value("role_detail_real.json")).unwrap();
+    assert_eq!(detail.role.role_id, 1402);
+    assert_eq!(detail.weapon_data.weapon.weapon_id, 21020023);
+    assert!(detail.weapon_data.main_prop_list.is_some());
+    assert!(detail.equip_phantom_attribute_list.is_some());
+    assert!(!detail.role_attribute_list.is_empty());
+    assert!(!detail.skill_list.is_empty());
+
+    let tower_index = parse_tower_index(&fixture_value("tower_index_real.json")).unwrap();
+    assert!(tower_index.season_end_time.is_some());
+    let tower_detail = parse_tower_detail(&fixture_value("tower_detail_real.json")).unwrap();
+    assert!(!tower_detail.difficulty_list.unwrap_or_default().is_empty());
+
+    let slash_index = parse_slash_index(&fixture_value("slash_index_real.json")).unwrap();
+    assert!(!slash_index.difficulty_list.is_empty());
+    let slash_detail = parse_slash_detail(&fixture_value("slash_detail_real.json")).unwrap();
+    assert!(!slash_detail.difficulty_list.is_empty());
+
+    let matrix_index = parse_matrix_index(&fixture_value("matrix_index_real.json")).unwrap();
+    assert!(!matrix_index.mode_details.is_empty());
+    let matrix_detail = parse_matrix_detail(&fixture_value("matrix_detail_real.json")).unwrap();
+    assert!(
+        matrix_detail.mode_details[0]
+            .teams
+            .iter()
+            .any(|team| !team.buffs.is_empty())
+    );
+
+    let challenge = parse_challenge_details(&fixture_value("challenge_real.json")).unwrap();
+    assert!(!challenge.challenge_info.is_empty());
+}
+
+#[test]
+fn aki_box_requests_omit_token_header() {
+    let transport = MockTransport::new(|request| {
+        if request.url.ends_with("/aki/roleBox/requestToken") {
+            return Ok(json!({"code": 0, "data": {"accessToken": "bat-value"}}).to_string());
+        }
+        Ok(json!({"code": 0, "data": fixture_value("base_data_real.json")}).to_string())
+    });
+    let client = KuroClient::new(&transport);
+    let mut b_at = String::new();
+    client
+        .fetch_base_data("tok", &mut b_at, "100000001", "srv")
+        .unwrap();
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(header(&requests[0], "token"), Some("tok"));
+    assert_eq!(header(&requests[1], "token"), None);
+    assert_eq!(header(&requests[1], "b-at"), Some("bat-value"));
 }
 
 fn scoring_weights() -> EchoWeights {
