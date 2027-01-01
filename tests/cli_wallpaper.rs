@@ -282,6 +282,111 @@ fn wallpaper_use_custom_path_accepts_a_new_image_or_directory() {
     ]);
     assert_code(&output, 1);
     assert_runtime_error(&value, "wallpaper.use");
+
+    let (value, output) = env.run_json(&["--json", "wallpaper", "use", missing.to_str().unwrap()]);
+    assert_code(&output, 1);
+    assert_runtime_error(&value, "wallpaper.use");
+    assert!(
+        value["error"]
+            .as_str()
+            .unwrap()
+            .contains("找不到选择的图片或目录")
+    );
+}
+
+#[test]
+fn wallpaper_pack_and_diagnostics_follow_config_override() {
+    let env = TestEnv::new("wallpaper-config-override");
+    let override_dir = env.root.join("other-config");
+    let override_config = override_dir.join("settings.json");
+    let override_wallpapers = override_dir.join("wallpapers");
+    let env_wallpapers = env.config_dir.join("wallpapers");
+    fs::create_dir_all(&override_wallpapers).unwrap();
+    fs::create_dir_all(&env_wallpapers).unwrap();
+    let catalog: Value =
+        serde_json::from_str(include_str!("../assets/wallpaper-pack.catalog.json")).unwrap();
+    let first_file = catalog[0]["file"].as_str().unwrap().to_string();
+    fs::write(override_wallpapers.join(&first_file), b"override").unwrap();
+    fs::write(env_wallpapers.join(&first_file), b"env").unwrap();
+    let override_str = override_config.to_str().unwrap();
+
+    let (value, output) =
+        env.run_json(&["--json", "--config", override_str, "wallpaper", "status"]);
+    assert_code(&output, 0);
+    assert_success(&value, "wallpaper.status");
+    assert_eq!(
+        value["data"]["pack"]["dir"],
+        Value::String(override_wallpapers.display().to_string())
+    );
+
+    let (value, output) = env.run_json(&[
+        "--json",
+        "--config",
+        override_str,
+        "wallpaper",
+        "pack",
+        "status",
+    ]);
+    assert_code(&output, 0);
+    assert_success(&value, "wallpaper.pack.status");
+    assert_eq!(
+        value["data"]["dir"],
+        Value::String(override_wallpapers.display().to_string())
+    );
+
+    let (value, output) = env.run_json(&["--json", "--config", override_str, "paths"]);
+    assert_code(&output, 0);
+    assert_success(&value, "paths");
+    assert_eq!(
+        value["data"]["config"],
+        Value::String(override_dir.display().to_string())
+    );
+    assert_eq!(
+        value["data"]["settings"],
+        Value::String(override_config.display().to_string())
+    );
+    assert_eq!(
+        value["data"]["wallpaper"],
+        Value::String(override_wallpapers.display().to_string())
+    );
+    assert_eq!(
+        value["data"]["checkpoint"],
+        Value::String(
+            override_dir
+                .join("download-checkpoint.json")
+                .display()
+                .to_string()
+        )
+    );
+
+    let (value, output) = env.run_json(&["--json", "--config", override_str, "doctor"]);
+    assert_code(&output, 0);
+    assert_success(&value, "doctor");
+    assert_eq!(
+        value["data"]["config_path"],
+        Value::String(override_config.display().to_string())
+    );
+    assert_eq!(
+        value["data"]["wallpaper_dir"],
+        Value::String(override_wallpapers.display().to_string())
+    );
+
+    let (value, output) = env.run_json(&[
+        "--json",
+        "--config",
+        override_str,
+        "wallpaper",
+        "pack",
+        "remove",
+        "--yes",
+    ]);
+    assert_code(&output, 0);
+    assert_success(&value, "wallpaper.pack.remove");
+    assert!(!override_wallpapers.join(&first_file).exists());
+    assert!(
+        env_wallpapers.join(&first_file).exists(),
+        "override pack remove must not touch the environment config pack directory"
+    );
 }
 
 #[test]

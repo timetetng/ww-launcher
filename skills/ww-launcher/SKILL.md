@@ -207,9 +207,9 @@ ww-launcher --json backend ping
 ww-launcher --json backend update --yes
 ww-launcher --json backend install --yes
 ww-launcher --json backend config list
-ww-launcher --json backend config get language
-ww-launcher --json backend config set language zh-CN
-ww-launcher --json backend config unset language
+ww-launcher --json backend config get lang
+ww-launcher --json backend config set lang zh
+ww-launcher --json backend config unset lang
 ww-launcher --json backend doctor
 ww-launcher --json doctor
 ww-launcher --json paths

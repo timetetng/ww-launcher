@@ -14,6 +14,16 @@ use crate::model::{LogLookup, RealStatus, ResourceTier, UpdateCheck};
 use crate::ops;
 use crate::runtime;
 
+fn ensure_game_dir_exists(game_dir: &std::path::Path) -> Result<(), CliError> {
+    if !game_dir.is_dir() {
+        return Err(CliError::runtime(format!(
+            "游戏目录不存在：{}",
+            game_dir.display()
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) fn execute_game(
     global: &Global,
     command: GameCmd,
@@ -207,8 +217,12 @@ pub(crate) fn execute_game(
                 ));
             }
             let settings = load_settings(global);
+            if let Some(game_dir) = configured_game_dir(&settings, global) {
+                ensure_game_dir_exists(&game_dir)?;
+            }
             let client = spawn_backend()?;
             let game_dir = resolve_game_dir(&settings, global, Some(&client))?;
+            ensure_game_dir_exists(&game_dir)?;
             let check_value = client
                 .check_updates(Some(&game_dir))
                 .map_err(backend_error)?;

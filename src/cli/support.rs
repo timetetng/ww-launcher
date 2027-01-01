@@ -255,8 +255,8 @@ pub(crate) fn discard_pending(global: &Global) -> Result<(), String> {
     transfer::discard_pending_at(&checkpoint_path(global))
 }
 
-pub(crate) fn wallpaper_status_json(settings: &AppSettings) -> Value {
-    let pack = wallpaper::status();
+pub(crate) fn wallpaper_status_json(global: &Global, settings: &AppSettings) -> Value {
+    let pack = wallpaper::status_at(&global.wallpaper_dir());
     let images = wallpaper::collect_custom_images(
         settings.custom_wallpaper_kind.as_deref(),
         settings.custom_wallpaper_path.as_deref(),

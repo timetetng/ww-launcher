@@ -8,11 +8,16 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Parsed, CliError> {
     while arg_index < args.len() {
         let arg = &args[arg_index];
         if arg == "--json" {
-            let next_is_json_object = args
-                .get(arg_index + 1)
-                .is_some_and(|next| next.trim_start().starts_with('{'));
-            if next_is_json_object {
+            let config_set_json = tokens.len() >= 2
+                && tokens[tokens.len() - 2] == "config"
+                && tokens[tokens.len() - 1] == "set";
+            if config_set_json {
                 tokens.push(arg.clone());
+                if let Some(value) = args.get(arg_index + 1) {
+                    tokens.push(value.clone());
+                    arg_index += 2;
+                    continue;
+                }
             } else {
                 json = true;
             }

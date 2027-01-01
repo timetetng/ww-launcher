@@ -538,6 +538,22 @@ fn parses_new_commands_options_and_config_path() {
             })
         )
     );
+    for raw in ["[1,2]", "not-json", "--json"] {
+        assert_eq!(
+            parse_args(&args(&["config", "set", "--json", raw])).unwrap(),
+            Parsed::Run(
+                Global {
+                    json: false,
+                    game_dir: None,
+                    config: None,
+                },
+                Command::Config(ConfigCmd::Set {
+                    pairs: Vec::new(),
+                    json: Some(raw.into()),
+                })
+            )
+        );
+    }
     assert_eq!(
         parse_args(&args(&[
             "config",
@@ -573,12 +589,12 @@ fn parses_new_commands_options_and_config_path() {
         Parsed::Run(test_global(None), Command::Config(ConfigCmd::Fonts))
     );
     assert_eq!(
-        parse_args(&args(&["backend", "config", "set", "language", "zh-CN"])).unwrap(),
+        parse_args(&args(&["backend", "config", "set", "lang", "zh"])).unwrap(),
         Parsed::Run(
             test_global(None),
             Command::Backend(BackendCmd::Config(BackendConfigCmd::Set {
-                key: "language".into(),
-                value: "zh-CN".into(),
+                key: "lang".into(),
+                value: "zh".into(),
             }))
         )
     );
@@ -663,6 +679,26 @@ fn batch_config_validates_resets_and_lists_fonts() {
         assert_eq!(error.kind, ErrorKind::Runtime, "key: {key}");
         assert!(error.message.contains(key), "key: {key}");
     }
+    let error = run_config_at(
+        ConfigCmd::Set {
+            pairs: Vec::new(),
+            json: Some("[1,2]".into()),
+        },
+        &path,
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Runtime);
+    assert!(error.message.contains("JSON 对象"));
+    let error = run_config_at(
+        ConfigCmd::Set {
+            pairs: Vec::new(),
+            json: Some("not-json".into()),
+        },
+        &path,
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Runtime);
+    assert!(error.message.contains("JSON"));
 
     let reset_without_yes = run_config_at(
         ConfigCmd::Reset {
@@ -895,7 +931,17 @@ fn wallpaper_use_accepts_direct_local_paths() {
     .unwrap_err();
     assert_eq!(error.kind, ErrorKind::Usage);
 
-    for key in ["/missing/wallpaper.png", "missing-key"] {
+    let error = execute_wallpaper(
+        &global,
+        WallpaperCmd::Use {
+            key: Some("missing-key".into()),
+            index: None,
+        },
+        &io,
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Usage);
+    for key in ["/missing/wallpaper.png", "custom:/missing/wallpaper.png"] {
         let error = execute_wallpaper(
             &global,
             WallpaperCmd::Use {
@@ -905,34 +951,15 @@ fn wallpaper_use_accepts_direct_local_paths() {
             &io,
         )
         .unwrap_err();
-        assert_eq!(error.kind, ErrorKind::Usage, "key: {key}");
+        assert_eq!(error.kind, ErrorKind::Runtime, "key: {key}");
+        assert!(error.message.contains("找不到"), "key: {key}");
     }
-    let error = execute_wallpaper(
-        &global,
-        WallpaperCmd::Use {
-            key: Some("custom:/missing/wallpaper.png".into()),
-            index: None,
-        },
-        &io,
-    )
-    .unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Runtime);
-    let error = execute_wallpaper(
-        &global,
-        WallpaperCmd::Use {
-            key: Some("/missing/wallpaper.png".into()),
-            index: None,
-        },
-        &io,
-    )
-    .unwrap_err();
-    assert!(error.message.contains("壁纸 key"));
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn backend_config_value_and_diagnostic_paths() {
-    assert_eq!(parse_backend_config_value("zh-CN"), json!("zh-CN"));
+    assert_eq!(parse_backend_config_value("zh"), json!("zh"));
     assert_eq!(parse_backend_config_value("  hello "), json!("hello"));
     assert_eq!(parse_backend_config_value("true"), json!(true));
     assert_eq!(parse_backend_config_value("123"), json!(123));
@@ -953,10 +980,9 @@ fn backend_config_value_and_diagnostic_paths() {
     assert_eq!(paths["config"], json!(dir.display().to_string()));
     assert_eq!(paths["settings"], json!(config_path.display().to_string()));
     assert_eq!(paths["game"], json!("/tmp/ww-game"));
-    assert!(
-        paths["wallpaper"]
-            .as_str()
-            .is_some_and(|value| !value.is_empty())
+    assert_eq!(
+        paths["wallpaper"],
+        json!(dir.join("wallpapers").display().to_string())
     );
     assert!(
         paths["backend"]
@@ -980,10 +1006,9 @@ fn backend_config_value_and_diagnostic_paths() {
         json!(config_path.display().to_string())
     );
     assert_eq!(doctor["game_dir"], json!("/tmp/ww-game"));
-    assert!(
-        doctor["wallpaper_dir"]
-            .as_str()
-            .is_some_and(|value| !value.is_empty())
+    assert_eq!(
+        doctor["wallpaper_dir"],
+        json!(dir.join("wallpapers").display().to_string())
     );
     assert!(doctor.get("stderr_tail").is_some());
 
