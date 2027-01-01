@@ -206,6 +206,36 @@ pub fn available_wallpaper_keys(pack: &WallpaperPackStatus) -> Vec<String> {
     }
 }
 
+pub fn custom_wallpaper_keys(settings: &AppSettings) -> Vec<String> {
+    wallpaper::collect_custom_images(
+        settings.custom_wallpaper_kind.as_deref(),
+        settings.custom_wallpaper_path.as_deref(),
+    )
+    .into_iter()
+    .map(|image| format!("custom:{}", image.path.display()))
+    .collect()
+}
+
+pub fn available_wallpaper_keys_for(
+    settings: &AppSettings,
+    pack: &WallpaperPackStatus,
+) -> Vec<String> {
+    let official = available_wallpaper_keys(pack);
+    let custom = custom_wallpaper_keys(settings);
+    let mut keys = Vec::new();
+    let (first, second) = if settings.wallpaper_source == "custom" && !custom.is_empty() {
+        (custom, official)
+    } else {
+        (official, custom)
+    };
+    for key in first.into_iter().chain(second) {
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
 pub fn clear_custom_wallpaper(settings: &mut AppSettings) {
     settings.wallpaper_source = "official".into();
     settings.custom_wallpaper_kind = None;
@@ -321,6 +351,31 @@ mod tests {
         assert_eq!(resource_state(Some(&rows), "sd"), "missing");
         assert_eq!(resource_state(Some(&rows), "HD"), "installed");
         assert_eq!(resource_state(None, "uhd"), "missing");
+    }
+
+    #[test]
+    fn wallpaper_keys_include_custom_pool() {
+        let dir = std::env::temp_dir().join(format!("ww-ops-wallpaper-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("pic.png");
+        std::fs::write(&image, b"x").unwrap();
+        let canonical = std::fs::canonicalize(&image).unwrap();
+        let mut settings = AppSettings::default();
+        settings.custom_wallpaper_kind = Some("file".into());
+        settings.custom_wallpaper_path = Some(canonical.display().to_string());
+        let key = format!("custom:{}", canonical.display());
+        assert_eq!(custom_wallpaper_keys(&settings), vec![key.clone()]);
+        let pack = WallpaperPackStatus::default();
+        settings.wallpaper_source = "custom".into();
+        let keys = available_wallpaper_keys_for(&settings, &pack);
+        assert_eq!(keys.first().map(String::as_str), Some(key.as_str()));
+        assert!(keys.iter().any(|candidate| candidate == "night"));
+        settings.wallpaper_source = "official".into();
+        let keys = available_wallpaper_keys_for(&settings, &pack);
+        assert!(keys.iter().any(|candidate| candidate == &key));
+        assert_eq!(keys.first().map(String::as_str), Some("night"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

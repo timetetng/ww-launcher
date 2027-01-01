@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -192,6 +193,13 @@ impl AppSettings {
                 self.wallpaper_source = "official".into();
             }
         }
+        if let Some(key) = self.wallpaper.clone() {
+            let pack = crate::wallpaper::status();
+            let available = crate::ops::available_wallpaper_keys_for(self, &pack);
+            if !available.iter().any(|candidate| candidate == &key) {
+                self.wallpaper = None;
+            }
+        }
     }
 
     pub fn load() -> Self {
@@ -334,39 +342,110 @@ fn parse_config_value(current: &Value, raw: &str) -> Result<Value, String> {
     }
 }
 
-pub fn config_set_value(settings: &mut AppSettings, key: &str, raw: &str) -> Result<Value, String> {
-    let map = config_values(settings)?;
-    let current = map.get(key).ok_or_else(|| format!("未知配置项：{key}"))?;
-    let value = if matches!(key, "update_github_mirror" | "update_pypi_mirror") {
-        let raw = parse_config_value(current, raw)
-            .map_err(|error| format!("配置值无效（{key}）：{error}"))?;
-        let raw = raw
+fn prepare_config_value(key: &str, current: &Value, raw: &str) -> Result<Value, String> {
+    let value = parse_config_value(current, raw)
+        .map_err(|error| format!("配置值无效（{key}）：{error}"))?;
+    prepare_typed_config_value(key, value)
+}
+
+fn prepare_typed_config_value(key: &str, value: Value) -> Result<Value, String> {
+    if matches!(key, "update_github_mirror" | "update_pypi_mirror") {
+        let raw = value
             .as_str()
             .ok_or_else(|| format!("配置值无效（{key}）：应为字符串"))?;
-        Value::String(
+        return Ok(Value::String(
             normalize_mirror_url_input(raw)
                 .map_err(|error| format!("配置值无效（{key}）：{error}"))?,
-        )
-    } else {
-        parse_config_value(current, raw).map_err(|error| format!("配置值无效（{key}）：{error}"))?
-    };
-    let requested = value.clone();
-    let mut next_map = map;
-    next_map.insert(key.to_string(), value);
-    let mut next: AppSettings = serde_json::from_value(Value::Object(next_map))
-        .map_err(|error| format!("配置值无效（{key}）：{error}"))?;
-    next.normalize();
-    let actual = config_get_value(&next, key)?;
-    let allow_adjustment = matches!(requested, Value::Number(_) | Value::Array(_));
-    if !allow_adjustment && actual != requested {
-        return Err(format!(
-            "配置项无效（{key}）：请求 {}，校验后为 {}；相互依赖的壁纸配置请使用 wallpaper set",
-            display_value(&requested),
-            display_value(&actual)
         ));
     }
+    if key == "env_vars" {
+        let raw = value
+            .as_str()
+            .ok_or_else(|| format!("配置值无效（{key}）：应为字符串"))?;
+        crate::runtime::parse_env_vars(raw)
+            .map_err(|error| format!("配置值无效（{key}）：{error}"))?;
+    }
+    if key == "resolution" {
+        let raw = value
+            .as_str()
+            .ok_or_else(|| format!("配置值无效（{key}）：应为字符串"))?;
+        crate::runtime::parse_resolution(raw)
+            .map_err(|error| format!("配置值无效（{key}）：{error}"))?;
+    }
+    Ok(value)
+}
+
+fn apply_config_updates(
+    settings: &mut AppSettings,
+    mut next_map: serde_json::Map<String, Value>,
+    requested: serde_json::Map<String, Value>,
+) -> Result<serde_json::Map<String, Value>, String> {
+    for (key, value) in &requested {
+        next_map.insert(key.clone(), value.clone());
+    }
+    let mut next: AppSettings = serde_json::from_value(Value::Object(next_map))
+        .map_err(|error| format!("配置值无效：{error}"))?;
+    next.normalize();
+    let actual_map = config_values(&next)?;
+    for (key, requested_value) in &requested {
+        let actual = actual_map
+            .get(key)
+            .cloned()
+            .ok_or_else(|| format!("未知配置项：{key}"))?;
+        let allow_adjustment = matches!(requested_value, Value::Number(_) | Value::Array(_));
+        if !allow_adjustment && &actual != requested_value {
+            let hint = if key.starts_with("wallpaper") || key.starts_with("custom_wallpaper") {
+                "；相互依赖的壁纸配置请使用 wallpaper set 或 wallpaper source"
+            } else {
+                ""
+            };
+            return Err(format!(
+                "配置项无效（{key}）：请求 {}，校验后为 {}{hint}",
+                display_value(requested_value),
+                display_value(&actual)
+            ));
+        }
+    }
     *settings = next;
-    Ok(actual)
+    Ok(actual_map)
+}
+
+pub fn config_set_value(settings: &mut AppSettings, key: &str, raw: &str) -> Result<Value, String> {
+    let updates = [(key.to_string(), raw.to_string())];
+    let mut updated = config_set_values(settings, &updates)?;
+    updated
+        .remove(key)
+        .ok_or_else(|| format!("未知配置项：{key}"))
+}
+
+pub fn config_set_values(
+    settings: &mut AppSettings,
+    updates: &[(String, String)],
+) -> Result<serde_json::Map<String, Value>, String> {
+    let map = config_values(settings)?;
+    let mut requested = serde_json::Map::new();
+    for (key, raw) in updates {
+        let current = map.get(key).ok_or_else(|| format!("未知配置项：{key}"))?;
+        let value = prepare_config_value(key, current, raw)?;
+        requested.insert(key.clone(), value);
+    }
+    apply_config_updates(settings, map, requested)
+}
+
+pub fn config_set_json_values(
+    settings: &mut AppSettings,
+    updates: serde_json::Map<String, Value>,
+) -> Result<serde_json::Map<String, Value>, String> {
+    let map = config_values(settings)?;
+    let mut requested = serde_json::Map::new();
+    for (key, value) in updates {
+        if !map.contains_key(&key) {
+            return Err(format!("未知配置项：{key}"));
+        }
+        let value = prepare_typed_config_value(&key, value)?;
+        requested.insert(key, value);
+    }
+    apply_config_updates(settings, map, requested)
 }
 
 pub fn config_unset_at(path: &Path, key: &str) -> Result<(), String> {
@@ -392,6 +471,26 @@ pub fn config_unset_at(path: &Path, key: &str) -> Result<(), String> {
     fs::write(&tmp, text).map_err(|error| format!("无法写入 {}：{error}", tmp.display()))?;
     fs::rename(&tmp, path).map_err(|error| format!("无法保存 {}：{error}", path.display()))?;
     Ok(())
+}
+
+pub fn load_system_fonts() -> Vec<String> {
+    let mut families = BTreeSet::new();
+    families.insert("Noto Sans CJK SC".to_string());
+    families.insert("JetBrainsMono NF".to_string());
+    if let Ok(output) = std::process::Command::new("fc-list")
+        .args([":", "family"])
+        .output()
+    {
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            if let Some(first) = line.split(',').next() {
+                let name = first.trim();
+                if !name.is_empty() {
+                    families.insert(name.to_string());
+                }
+            }
+        }
+    }
+    families.into_iter().collect()
 }
 
 pub fn settings_path() -> PathBuf {
@@ -948,6 +1047,58 @@ mod tests {
             json!("https://mirror.example/simple/")
         );
         assert!(config_set_value(&mut settings, "update_pypi_mirror", "ftp://bad").is_err());
+    }
+
+    #[test]
+    fn validates_meta_fields_batch_updates_and_wallpaper_keys() {
+        let mut settings = AppSettings::default();
+        let enter = config_set_value(&mut settings, "env_vars", "NO_EQUALS").unwrap_err();
+        assert!(enter.contains("env_vars"));
+        assert_eq!(
+            config_set_value(&mut settings, "env_vars", "FOO=bar; BAR=baz").unwrap(),
+            json!("FOO=bar; BAR=baz")
+        );
+        assert!(config_set_value(&mut settings, "resolution", "bad").is_err());
+        assert_eq!(
+            config_set_value(&mut settings, "resolution", "1920x1080").unwrap(),
+            json!("1920x1080")
+        );
+        assert!(config_set_value(&mut settings, "wallpaper", "bogus").is_err());
+        let err = config_set_value(&mut settings, "theme_mode", "bogus").unwrap_err();
+        assert!(!err.contains("壁纸"));
+
+        let updated = config_set_values(
+            &mut settings,
+            &[
+                ("wave_motion".into(), "false".into()),
+                ("rotate_secs".into(), "45".into()),
+            ],
+        )
+        .unwrap();
+        assert_eq!(updated["wave_motion"], json!(false));
+        assert_eq!(updated["rotate_secs"], json!(45));
+        assert!(!settings.wave_motion);
+
+        let mut object = serde_json::Map::new();
+        object.insert("wave_motion".into(), json!("nope"));
+        assert!(config_set_json_values(&mut settings, object).is_err());
+
+        let dir = std::env::temp_dir().join(format!("ww-model-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("sample.png");
+        fs::write(&image, b"not-an-image").unwrap();
+        let path = fs::canonicalize(&image).unwrap().display().to_string();
+        let key = format!("custom:{path}");
+        let mut batch = serde_json::Map::new();
+        batch.insert("custom_wallpaper_kind".into(), json!("file"));
+        batch.insert("custom_wallpaper_path".into(), json!(path));
+        batch.insert("wallpaper_source".into(), json!("custom"));
+        batch.insert("wallpaper".into(), json!(key));
+        let applied = config_set_json_values(&mut settings, batch).unwrap();
+        assert_eq!(applied["wallpaper"], json!(key));
+        assert!(config_set_value(&mut settings, "wallpaper", "bogus").is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -93,7 +93,7 @@ fn parse_release_tag(path: &str) -> Option<String> {
     (!tag.is_empty()).then(|| tag.to_string())
 }
 
-fn fetch_latest_release_tag() -> Result<String, String> {
+pub fn fetch_latest_release_tag() -> Result<String, String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(12))
         .user_agent(concat!("ww-launcher/", env!("CARGO_PKG_VERSION")))

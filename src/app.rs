@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom};
@@ -71,27 +71,6 @@ pub fn data_font() -> SharedString {
         .read()
         .map(|slot| slot.1.clone())
         .unwrap_or_else(|_| SharedString::from(DATA_FONT))
-}
-
-pub fn load_system_fonts() -> Vec<String> {
-    let mut families = BTreeSet::new();
-    for fallback in [SANS, DATA_FONT] {
-        families.insert(fallback.to_string());
-    }
-    if let Ok(output) = std::process::Command::new("fc-list")
-        .args([":", "family"])
-        .output()
-    {
-        for line in String::from_utf8_lossy(&output.stdout).lines() {
-            if let Some(first) = line.split(',').next() {
-                let name = first.trim();
-                if !name.is_empty() {
-                    families.insert(name.to_string());
-                }
-            }
-        }
-    }
-    families.into_iter().collect()
 }
 
 static BLUR_FAILURES: OnceLock<std::sync::Mutex<HashSet<u64>>> = OnceLock::new();
@@ -1241,7 +1220,7 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) {
         if self.system_fonts.is_empty() {
-            self.system_fonts = load_system_fonts();
+            self.system_fonts = crate::model::load_system_fonts();
         }
         self.font_search.update(cx, |input, cx| {
             input.set_value("", window, cx);
