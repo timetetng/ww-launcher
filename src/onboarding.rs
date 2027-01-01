@@ -14,8 +14,10 @@ use crate::app::{LauncherView, Modal, Page, ProgressView, UiMessage};
 use crate::components::{ButtonKind, card, hline, progress_bar, segmented_option, small_button};
 use crate::icons::{AppIcon, icon};
 use crate::model::format_bytes;
+use crate::onboarding_paths::{
+    default_game_dir_path, home_dir, resolved_game_dir, ww_manager_recorded_game_dir,
+};
 use crate::ops;
-use crate::runtime;
 use crate::theme::{Palette, parse_hex_color};
 use crate::wallpaper;
 
@@ -41,42 +43,6 @@ fn rgb_hsla(rgb: [u8; 3]) -> Hsla {
     ))
 }
 
-fn resolved_game_dir(path: &Path) -> Option<PathBuf> {
-    if runtime::game_exe(path).is_file() {
-        return Some(path.to_path_buf());
-    }
-    let nested = path.join("Wuthering Waves Game");
-    if runtime::game_exe(&nested).is_file() {
-        return Some(nested);
-    }
-    None
-}
-
-fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-}
-
-fn ww_manager_config_path(home: &Path) -> PathBuf {
-    home.join(".config").join("ww_manager").join("config.json")
-}
-
-fn parse_ww_manager_default_path(text: &str) -> Option<PathBuf> {
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    let raw = value.get("default_path")?.as_str()?.trim();
-    (!raw.is_empty()).then(|| wallpaper::resolve_user_path(raw))
-}
-
-fn ww_manager_recorded_game_dir() -> Option<PathBuf> {
-    let home = home_dir()?;
-    let text = fs::read_to_string(ww_manager_config_path(&home)).ok()?;
-    parse_ww_manager_default_path(&text)
-}
-
-fn default_game_dir_path(home: &Path) -> PathBuf {
-    home.join("Games").join("WutheringWaves")
-}
 
 fn step_chip(
     t: Palette,
@@ -1710,30 +1676,5 @@ impl LauncherView {
                 ),
             ));
         section.into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_ww_manager_default_path() {
-        let path =
-            parse_ww_manager_default_path(r#"{"default_path": "/home/user/Games/WutheringWaves"}"#);
-        assert_eq!(path, Some(PathBuf::from("/home/user/Games/WutheringWaves")));
-        assert_eq!(
-            parse_ww_manager_default_path(r#"{"default_path": ""}"#),
-            None
-        );
-        assert_eq!(parse_ww_manager_default_path("not json"), None);
-    }
-
-    #[test]
-    fn default_game_dir_aligns_with_ww_manager_convention() {
-        assert_eq!(
-            default_game_dir_path(Path::new("/home/user")),
-            PathBuf::from("/home/user/Games/WutheringWaves")
-        );
     }
 }

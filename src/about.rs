@@ -63,28 +63,8 @@ fn about_row(
     row
 }
 
-fn version_numbers(version: &str) -> Vec<u64> {
-    let trimmed = version.trim().trim_start_matches(['v', 'V']);
-    let head = trimmed
-        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .next()
-        .unwrap_or("");
-    head.split('.')
-        .filter_map(|part| part.parse::<u64>().ok())
-        .collect()
-}
-
 pub fn is_newer_version(latest: &str, current: &str) -> bool {
-    let latest = version_numbers(latest);
-    let current = version_numbers(current);
-    for index in 0..latest.len().max(current.len()) {
-        let left = latest.get(index).copied().unwrap_or(0);
-        let right = current.get(index).copied().unwrap_or(0);
-        if left != right {
-            return left > right;
-        }
-    }
-    false
+    crate::format::is_newer_release_version(latest, current)
 }
 
 fn parse_release_tag(path: &str) -> Option<String> {

@@ -12,13 +12,12 @@ use crate::components::{
 };
 use crate::icons::{AppIcon, icon};
 use crate::model::settings_path;
+use crate::bezier::{
+    BEZIER_CHART, BEZIER_PAD, BEZIER_Y_MIN, bezier_chart_point, bezier_handle_positions,
+    bezier_values_at,
+};
 use crate::motion;
 use crate::theme::{Palette, parse_hex_color};
-
-const BEZIER_CHART: f32 = 220.0;
-const BEZIER_PAD: f32 = 14.0;
-const BEZIER_Y_MIN: f32 = -1.0;
-const BEZIER_Y_MAX: f32 = 2.0;
 
 const TIER_META: [(&str, &str, &str); 3] = [
     ("SD", "流畅", "预计 26.4 GB"),
@@ -30,32 +29,6 @@ fn rgb_hsla(rgb: [u8; 3]) -> Hsla {
     Hsla::from(rgba(
         ((rgb[0] as u32) << 24) | ((rgb[1] as u32) << 16) | ((rgb[2] as u32) << 8) | 0xFF,
     ))
-}
-
-fn bezier_chart_point(x: f32, y: f32, width: f32, height: f32) -> (f32, f32) {
-    let inner_w = (width - 2.0 * BEZIER_PAD).max(1.0);
-    let inner_h = (height - 2.0 * BEZIER_PAD).max(1.0);
-    let x = x.clamp(0.0, 1.0);
-    let y = y.clamp(BEZIER_Y_MIN, BEZIER_Y_MAX);
-    let px = BEZIER_PAD + x * inner_w;
-    let py = BEZIER_PAD + (1.0 - (y - BEZIER_Y_MIN) / (BEZIER_Y_MAX - BEZIER_Y_MIN)) * inner_h;
-    (px, py)
-}
-
-fn bezier_values_at(local_x: f32, local_y: f32, width: f32, height: f32) -> (f32, f32) {
-    let inner_w = (width - 2.0 * BEZIER_PAD).max(1.0);
-    let inner_h = (height - 2.0 * BEZIER_PAD).max(1.0);
-    let x = ((local_x - BEZIER_PAD) / inner_w).clamp(0.0, 1.0);
-    let ratio = (1.0 - (local_y - BEZIER_PAD) / inner_h).clamp(0.0, 1.0);
-    let y = BEZIER_Y_MIN + ratio * (BEZIER_Y_MAX - BEZIER_Y_MIN);
-    (x, y.clamp(BEZIER_Y_MIN, BEZIER_Y_MAX))
-}
-
-fn bezier_handle_positions(points: [f32; 4]) -> [(f32, f32); 2] {
-    [
-        bezier_chart_point(points[0], points[1], BEZIER_CHART, BEZIER_CHART),
-        bezier_chart_point(points[2], points[3], BEZIER_CHART, BEZIER_CHART),
-    ]
 }
 
 fn slider_control(t: Palette, state: &Entity<SliderState>, value_text: String) -> gpui_kit::Div {

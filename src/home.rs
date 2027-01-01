@@ -9,6 +9,7 @@ use crate::app::{LauncherView, LogTone, ProgressView, TIER_LABELS, data_font};
 use crate::components::{glass, progress_meter};
 use crate::icons::{AppIcon, icon};
 use crate::motion;
+use crate::format::{format_bytes, format_bytes_u64, format_eta, format_speed};
 use crate::theme::Palette;
 
 const RAIL_WIDTH: f32 = 356.0;
@@ -149,85 +150,6 @@ fn panel_button(
         )
 }
 
-fn format_bytes(value: f64) -> String {
-    if !value.is_finite() || value <= 0.0 {
-        return "0 B".into();
-    }
-    let units = ["B", "KB", "MB", "GB", "TB"];
-    let mut value = value;
-    let mut index = 0;
-    while value >= 1024.0 && index < units.len() - 1 {
-        value /= 1024.0;
-        index += 1;
-    }
-    if index == 0 {
-        return format!("{} B", value.round() as u64);
-    }
-    let digits = if value >= 100.0 {
-        0
-    } else if value >= 10.0 {
-        1
-    } else {
-        2
-    };
-    format!("{value:.digits$} {}", units[index])
-}
-
-fn format_speed(speed: f64) -> String {
-    if !speed.is_finite() || speed < 1.0 {
-        "0 B/s".into()
-    } else {
-        format!("{}/s", format_bytes(speed))
-    }
-}
-
-fn format_eta(seconds: Option<f64>) -> String {
-    let Some(seconds) = seconds.filter(|seconds| seconds.is_finite() && *seconds >= 0.0) else {
-        return "计算中".into();
-    };
-    let total = seconds.ceil() as u64;
-    if total < 60 {
-        return format!("{total} 秒");
-    }
-    let minutes = total / 60;
-    let rest = total % 60;
-    if minutes < 60 {
-        return format!("{minutes} 分 {rest:02} 秒");
-    }
-    let hours = minutes / 60;
-    format!("{hours} 小时 {:02} 分", minutes % 60)
-}
-
-fn is_newer_version(candidate: &str, installed: &str) -> bool {
-    let valid = |version: &str| {
-        !version.is_empty()
-            && version
-                .split('.')
-                .all(|part| !part.is_empty() && part.chars().all(|ch| ch.is_ascii_digit()))
-    };
-    if !valid(candidate.trim()) || !valid(installed.trim()) {
-        return false;
-    }
-    let left: Vec<u64> = candidate
-        .trim()
-        .split('.')
-        .filter_map(|part| part.parse().ok())
-        .collect();
-    let right: Vec<u64> = installed
-        .trim()
-        .split('.')
-        .filter_map(|part| part.parse().ok())
-        .collect();
-    let count = left.len().max(right.len());
-    for index in 0..count {
-        let a = left.get(index).copied().unwrap_or(0);
-        let b = right.get(index).copied().unwrap_or(0);
-        if a != b {
-            return a > b;
-        }
-    }
-    false
-}
 
 impl LauncherView {
     pub(crate) fn render_home(&self, t: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -344,7 +266,7 @@ impl LauncherView {
             .clone()
             .filter(|version| !version.trim().is_empty());
         let game_update_available = latest_known.as_deref().is_some_and(|latest| {
-            is_newer_version(latest, &version)
+            crate::format::version_is_newer_dotted(latest, &version)
                 || check.is_some_and(|check| check.game_update_available)
         });
         let version_text = if ok {
@@ -1603,6 +1525,3 @@ fn home_fact(t: Palette, label: &'static str, value: String, color: Hsla) -> gpu
         )
 }
 
-fn format_bytes_u64(bytes: u64) -> String {
-    format_bytes(bytes as f64)
-}

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
@@ -20,6 +20,10 @@ use serde_json::Value;
 use ww_launcher::backend::{BackendClient, BackendConfig, BackendError, BackendEvent};
 use ww_launcher::managed;
 
+pub use crate::logging::LogTone;
+pub use crate::progress::ProgressView;
+
+use crate::logging::{clock_time, game_log_is_noise, game_log_key, log_tone};
 use crate::model::{
     APPLY_POLICY_IMMEDIATE, APPLY_POLICY_WAIT, AppSettings, CleanCategory, ConfigSnapshot,
     LogLookup, RealStatus, ResourceTier, UpdateCheck, friendly_error,
@@ -198,83 +202,11 @@ pub struct Server {
     pub color: Hsla,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LogTone {
-    Default,
-    Command,
-    Success,
-    Warn,
-    Error,
-}
-
 #[derive(Clone)]
 pub struct LogLine {
     pub message: String,
     pub time: String,
     pub tone: LogTone,
-}
-
-#[derive(Clone)]
-pub struct ProgressView {
-    pub kind: Option<String>,
-    pub label: String,
-    pub completed: f64,
-    pub total: Option<f64>,
-    pub speed: Option<f64>,
-    pub seq: u64,
-    pub file: Option<String>,
-    pub action: Option<String>,
-    pub downloading: Option<bool>,
-}
-
-impl ProgressView {
-    pub fn indeterminate(label: impl Into<String>) -> Self {
-        Self {
-            kind: None,
-            label: label.into(),
-            completed: 0.0,
-            total: None,
-            speed: None,
-            seq: 0,
-            file: None,
-            action: None,
-            downloading: Some(false),
-        }
-    }
-
-    pub fn determinate(&self) -> bool {
-        self.total.is_some_and(|total| total > 0.0)
-    }
-
-    pub fn percent(&self) -> f64 {
-        match self.total.filter(|total| *total > 0.0) {
-            Some(total) => ((self.completed / total) * 100.0).clamp(0.0, 100.0),
-            None => 0.0,
-        }
-    }
-
-    pub fn is_processing(&self) -> bool {
-        match self.downloading {
-            Some(downloading) => !downloading,
-            None => {
-                matches!(
-                    self.kind.as_deref(),
-                    Some("overall" | "stage_overall" | "stage_group")
-                ) || (self.kind.is_none() && is_processing_label(&self.label))
-            }
-        }
-    }
-
-    pub fn is_overall(&self) -> bool {
-        matches!(
-            self.kind.as_deref(),
-            Some("download_overall" | "stage_overall" | "overall")
-        ) || self.label == "Total Download"
-    }
-
-    pub fn is_stage_group(&self) -> bool {
-        self.kind.as_deref() == Some("stage_group")
-    }
 }
 
 #[derive(Clone)]
@@ -3838,124 +3770,6 @@ impl LauncherView {
     }
 }
 
-fn local_utc_offset_seconds() -> i64 {
-    static OFFSET: OnceLock<i64> = OnceLock::new();
-    *OFFSET.get_or_init(|| {
-        std::process::Command::new("date")
-            .arg("+%z")
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .and_then(|output| String::from_utf8(output.stdout).ok())
-            .and_then(|raw| parse_utc_offset(raw.trim()))
-            .unwrap_or(0)
-    })
-}
-
-fn parse_utc_offset(raw: &str) -> Option<i64> {
-    let bytes = raw.as_bytes();
-    if bytes.len() < 5 {
-        return None;
-    }
-    let sign = match bytes[0] {
-        b'+' => 1,
-        b'-' => -1,
-        _ => return None,
-    };
-    let hours: i64 = raw.get(1..3)?.parse().ok()?;
-    let minutes: i64 = raw.get(3..5)?.parse().ok()?;
-    if hours > 23 || minutes > 59 {
-        return None;
-    }
-    Some(sign * (hours * 3_600 + minutes * 60))
-}
-
-fn clock_time() -> String {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs() as i64)
-        .unwrap_or(0);
-    let seconds_of_day = (seconds + local_utc_offset_seconds()).rem_euclid(86_400) as u64;
-    let hours = seconds_of_day / 3_600;
-    let minutes = (seconds_of_day % 3_600) / 60;
-    let secs = seconds_of_day % 60;
-    format!("{hours:02}:{minutes:02}:{secs:02}")
-}
-
-fn is_processing_label(label: &str) -> bool {
-    let label = label.trim();
-    if label.ends_with("...") {
-        return true;
-    }
-    [
-        "校验",
-        "复核",
-        "预检",
-        "修复文件",
-        "迁移",
-        "应用差分",
-        "应用增量包",
-        "探测目标服差异",
-        "预合并补丁",
-    ]
-    .iter()
-    .any(|prefix| label.starts_with(prefix))
-        || [
-            "Verifying",
-            "Re-checking",
-            "Rechecking",
-            "Pre-check",
-            "Pre-checking",
-            "Repair files",
-            "Repairing",
-            "Migrating",
-            "Applying",
-            "Probing",
-            "Processing diff",
-            "Pre-merging",
-        ]
-        .iter()
-        .any(|prefix| label.starts_with(prefix))
-}
-
-fn log_tone(level: &str, message: &str) -> LogTone {
-    let trimmed = message.trim_start();
-    if level.eq_ignore_ascii_case("error")
-        || level.eq_ignore_ascii_case("fatal")
-        || trimmed.starts_with("[错误]")
-        || trimmed.starts_with("[失败]")
-    {
-        return LogTone::Error;
-    }
-    if level.eq_ignore_ascii_case("warning")
-        || level.eq_ignore_ascii_case("warn")
-        || trimmed.starts_with("[提示]")
-    {
-        return LogTone::Warn;
-    }
-    if level.eq_ignore_ascii_case("success")
-        || trimmed.starts_with("[完成]")
-        || trimmed.starts_with("[✓")
-        || trimmed.starts_with("✓")
-    {
-        return LogTone::Success;
-    }
-    if level.eq_ignore_ascii_case("command")
-        || trimmed.starts_with('>')
-        || trimmed.contains("> ww ")
-    {
-        return LogTone::Command;
-    }
-    if trimmed.contains("已完成")
-        || trimmed.contains("已启动")
-        || trimmed.contains("已就绪")
-        || trimmed.contains("已关闭")
-    {
-        return LogTone::Success;
-    }
-    LogTone::Default
-}
-
 fn spawn_status(client: BackendClient, tx: Sender<UiMessage>, path: Option<PathBuf>) {
     thread::spawn(move || {
         let result = client.status(path.as_deref());
@@ -3968,45 +3782,6 @@ fn spawn_config(client: BackendClient, tx: Sender<UiMessage>) {
         let result = client.config_list();
         let _ = tx.send(UiMessage::Config(result));
     });
-}
-
-fn game_log_is_noise(line: &str) -> bool {
-    let trimmed = line.trim();
-    if trimmed.is_empty() || trimmed.contains('\u{FFFD}') || trimmed.starts_with("fixme:") {
-        return true;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("logwindows: error:") {
-        return lower.contains("[callstack]")
-            || lower.contains("can't get jsstacktrace")
-            || lower.contains("can't get csharpstacktrace")
-            || trimmed == "LogWindows: Error:";
-    }
-    if lower.starts_with("logd3d12rhi: error:") || lower.starts_with("logpakfile: error:") {
-        return false;
-    }
-    if lower.starts_with("logkuropak: error:") {
-        return !lower.contains("mounted failed");
-    }
-    const SIGNALS: [&str; 8] = [
-        "wine: unimplemented function",
-        "wine: call from",
-        "unhandled exception",
-        "native crash reporting",
-        "fatal error!",
-        "assertion failed",
-        "out of memory",
-        "backtrace:",
-    ];
-    !SIGNALS.iter().any(|signal| lower.contains(signal))
-}
-
-fn game_log_key(line: &str) -> String {
-    line.chars()
-        .filter(|character| character.is_alphabetic())
-        .flat_map(char::to_lowercase)
-        .take(160)
-        .collect()
 }
 
 fn spawn_game_log_tail(path: PathBuf, pid: u32, tx: Sender<UiMessage>) {
@@ -4105,48 +3880,6 @@ mod asset_tests {
         fs::write(installed.join("wallpapers/night.png"), b"png").unwrap();
         assert_eq!(asset_root_for_exe(&exe, &manifest_asset_root()), installed);
         fs::remove_dir_all(&dir).unwrap();
-    }
-}
-
-#[cfg(test)]
-mod processing_label_tests {
-    use super::*;
-
-    fn progress(kind: Option<&str>, label: &str) -> ProgressView {
-        ProgressView {
-            kind: kind.map(ToString::to_string),
-            label: label.to_string(),
-            completed: 0.0,
-            total: None,
-            speed: None,
-            seq: 0,
-            file: None,
-            action: None,
-            downloading: None,
-        }
-    }
-
-    #[test]
-    fn verify_progress_is_processing_in_zh_and_en() {
-        assert!(progress(None, "校验游戏文件...").is_processing());
-        assert!(progress(None, "复核下载文件...").is_processing());
-        assert!(progress(None, "Verifying game files...").is_processing());
-        assert!(progress(None, "Re-checking downloaded files...").is_processing());
-        assert!(progress(None, "Pre-check incremental files...").is_processing());
-        assert!(progress(None, "Verifying local files...").is_processing());
-    }
-
-    #[test]
-    fn download_and_protocol_flags_keep_priority() {
-        assert!(!progress(Some("download_overall"), "Total Download").is_processing());
-        assert!(!progress(None, "Total Download").is_processing());
-        assert!(!progress(None, "fg_common.pak").is_processing());
-        let mut flagged = progress(None, "Verifying game files...");
-        flagged.downloading = Some(true);
-        assert!(!flagged.is_processing());
-        let mut processing = progress(None, "fg_common.pak");
-        processing.downloading = Some(false);
-        assert!(processing.is_processing());
     }
 }
 
