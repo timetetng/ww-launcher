@@ -293,6 +293,9 @@ impl LauncherView {
                 view.refresh_clean(cx);
             }
         }
+        if page == Page::Home {
+            view.refresh_stats(cx);
+        }
         view.refresh_setup(cx);
         view.check_updates(cx);
         view.maybe_open_onboarding(window, cx);
@@ -431,6 +434,9 @@ impl LauncherView {
                         crate::stats::heartbeat(crate::stats::unix_now());
                     } else if was_running && !this.launching {
                         crate::stats::finish_session_clean(crate::stats::unix_now());
+                    }
+                    if this.page == Page::Home && this.home_stamina_tick_needed() {
+                        dirty = true;
                     }
                     if was_running
                         && !running
