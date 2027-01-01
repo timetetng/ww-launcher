@@ -145,10 +145,27 @@ pub(crate) fn parse_kurobbs(tokens: &[String]) -> Result<KurobbsCmd, CliError> {
             Ok(KurobbsCmd::Status)
         }
         "daily" => {
-            if let Some(extra) = rest.first() {
-                return Err(unexpected(extra));
+            let mut role = None;
+            let mut index = 0;
+            while index < rest.len() {
+                let token = rest[index].as_str();
+                if token == "--role" {
+                    let value = take_value(rest, &mut index, "--role")?;
+                    if value.trim().is_empty() {
+                        return Err(CliError::usage("--role 缺少参数"));
+                    }
+                    role = Some(value);
+                } else if let Some(value) = token.strip_prefix("--role=") {
+                    if value.trim().is_empty() {
+                        return Err(CliError::usage("--role 缺少参数"));
+                    }
+                    role = Some(value.to_string());
+                    index += 1;
+                } else {
+                    return Err(unexpected(token));
+                }
             }
-            Ok(KurobbsCmd::Daily)
+            Ok(KurobbsCmd::Daily { role })
         }
         other => Err(CliError::usage(format!("未知 kurobbs 子命令：{other}"))),
     }

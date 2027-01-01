@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use super::model::DailyData;
+use super::model::{DailyData, GameRole};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct KurobbsConfig {
@@ -64,6 +64,33 @@ impl KurobbsConfig {
         self.server_id.clear();
         self.role_name.clear();
     }
+
+    /// 当前选中的游戏账号；所有带 roleId/serverId 的查询都以它为准。
+    pub fn selected_account(&self) -> Option<SelectedAccount<'_>> {
+        let role_id = self.role_id.trim();
+        let server_id = self.server_id.trim();
+        if role_id.is_empty() || server_id.is_empty() {
+            return None;
+        }
+        Some(SelectedAccount {
+            role_id,
+            server_id,
+            role_name: self.role_name.trim(),
+        })
+    }
+
+    pub fn select_role(&mut self, role: &GameRole) {
+        self.role_id = role.role_id.clone();
+        self.server_id = role.server_id.clone();
+        self.role_name = role.role_name.clone();
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SelectedAccount<'a> {
+    pub role_id: &'a str,
+    pub server_id: &'a str,
+    pub role_name: &'a str,
 }
 
 /// 与 settings.json 放在同一目录，便于 --config 隔离测试环境。
@@ -71,10 +98,15 @@ pub fn config_path(settings_path: &Path) -> PathBuf {
     settings_path.with_file_name("kurobbs.json")
 }
 
-pub fn snapshot_path() -> PathBuf {
-    data_home()
+pub fn snapshot_path(role_id: &str) -> PathBuf {
+    snapshot_path_in(&data_home(), role_id)
+}
+
+pub(crate) fn snapshot_path_in(data_root: &Path, role_id: &str) -> PathBuf {
+    data_root
         .join("ww-launcher")
         .join("kurobbs")
+        .join(role_id)
         .join("daily.json")
 }
 

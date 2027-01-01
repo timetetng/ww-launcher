@@ -1,0 +1,34 @@
+{
+  "httpStatus": 200,
+  "code": 200,
+  "msg": "请求成功",
+  "data": [
+    {
+      "gameId": 3,
+      "userId": "200000001",
+      "serverId": "76402e5b20be2c39f095a152090afddc",
+      "roleId": "100000002",
+      "roleName": "漂泊者",
+      "roleNum": 2,
+      "isDefault": true
+    },
+    {
+      "gameId": 3,
+      "userId": "200000001",
+      "serverId": "76402e5b20be2c39f095a152090afddc",
+      "roleId": "100000003",
+      "roleName": "守岸人",
+      "roleNum": 1,
+      "isDefault": false
+    },
+    {
+      "gameId": 2,
+      "userId": "200000001",
+      "serverId": "pgr-server",
+      "roleId": "900000001",
+      "roleName": "构造体",
+      "roleNum": 1,
+      "isDefault": true
+    }
+  ]
+}
