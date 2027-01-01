@@ -10,17 +10,19 @@ use serde_json::{Value, json};
 
 use super::api::{
     CODE_BAT_EXPIRED, CODE_TOKEN_EXPIRED, KuroClient, KuroError, fetch_daily_with_refresh,
-    parse_daily, pick_wuwa_role,
+    find_wuwa_role, parse_daily, pick_wuwa_role,
 };
 use super::config::{
     DailySnapshot, KurobbsConfig, config_path, load_config, load_snapshot, save_config,
-    save_snapshot,
+    save_snapshot, snapshot_path, snapshot_path_in,
 };
 use super::http::{HttpRequest, Transport, decode_form, encode_form};
 use super::login::{handle_login_http, run_login_server};
-use super::model::DailyData;
+use super::model::{DailyData, GameRole};
 
 const DAILY_FIXTURE: &str = include_str!("fixtures/daily.json");
+const DAILY_REAL_FIXTURE: &str = include_str!("fixtures/daily_real.json");
+const ROLE_LIST_FIXTURE: &str = include_str!("fixtures/role_list.json");
 
 type Responder = Box<dyn Fn(&HttpRequest) -> Result<String, String> + Send + Sync>;
 
@@ -103,6 +105,65 @@ fn config_round_trip_uses_0600_and_keeps_token_out_of_status() {
 }
 
 #[test]
+fn config_selected_account_requires_role_and_server() {
+    let mut config = KurobbsConfig::default();
+    assert!(config.selected_account().is_none());
+    config.role_id = "100000002".into();
+    assert!(config.selected_account().is_none());
+    config.server_id = "srv-a".into();
+    config.role_name = "account-a".into();
+    let account = config.selected_account().unwrap();
+    assert_eq!(account.role_id, "100000002");
+    assert_eq!(account.server_id, "srv-a");
+    assert_eq!(account.role_name, "account-a");
+    let role = GameRole {
+        game_id: 3,
+        role_id: "100000003".into(),
+        server_id: "srv-b".into(),
+        role_name: "account-b".into(),
+        ..Default::default()
+    };
+    config.select_role(&role);
+    assert_eq!(config.role_id, "100000003");
+    assert_eq!(config.server_id, "srv-b");
+    assert_eq!(config.role_name, "account-b");
+}
+
+#[test]
+fn snapshot_path_and_cache_are_isolated_per_account() {
+    let first = snapshot_path("100000002");
+    let second = snapshot_path("100000003");
+    assert_ne!(first, second);
+    assert!(first.ends_with("ww-launcher/kurobbs/100000002/daily.json"));
+    assert!(second.ends_with("ww-launcher/kurobbs/100000003/daily.json"));
+
+    let dir = temp_dir("snapshot-accounts");
+    let path_a = snapshot_path_in(&dir, "100000002");
+    let path_b = snapshot_path_in(&dir, "100000003");
+    let snapshot_a = DailySnapshot {
+        fetched_at: 100,
+        role_id: "100000002".into(),
+        server_id: "srv-a".into(),
+        data: DailyData::from_fixture(),
+    };
+    let snapshot_b = DailySnapshot {
+        fetched_at: 200,
+        role_id: "100000003".into(),
+        server_id: "srv-b".into(),
+        data: DailyData::from_fixture(),
+    };
+    save_snapshot(&path_a, &snapshot_a).unwrap();
+    save_snapshot(&path_b, &snapshot_b).unwrap();
+    let loaded_a = load_snapshot(&path_a).unwrap().unwrap();
+    let loaded_b = load_snapshot(&path_b).unwrap().unwrap();
+    assert_eq!(loaded_a.role_id, "100000002");
+    assert_eq!(loaded_a.fetched_at, 100);
+    assert_eq!(loaded_b.role_id, "100000003");
+    assert_eq!(loaded_b.fetched_at, 200);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn snapshot_round_trip_with_timestamp() {
     let dir = temp_dir("snapshot");
     let path = dir.join("daily.json");
@@ -150,6 +211,42 @@ fn daily_response_parses_all_models() {
     assert_eq!(data.weekly_data.as_ref().unwrap().cur, 2);
     assert_eq!(data.weekly_rouge_data.as_ref().unwrap().total, Some(1));
     assert_eq!(data.weekly_frame_data.as_ref().unwrap().cur, 5);
+    assert_eq!(data.server_time, 0);
+    assert_eq!(data.server_name, "");
+    assert!(data.sign_in_url.is_none());
+    assert!(data.download_url.is_none());
+    assert!(data.new_tower_data.is_none());
+    assert!(data.activity_data.is_none());
+}
+
+#[test]
+fn daily_real_response_parses_new_widgets() {
+    let raw: Value = serde_json::from_str(DAILY_REAL_FIXTURE).unwrap();
+    let data = parse_daily(&raw["data"]).unwrap();
+    assert_eq!(data.game_id, 3);
+    assert_eq!(data.user_id, 0);
+    assert_eq!(data.role_id, "100000002");
+    assert_eq!(data.server_time, 1798824321);
+    assert!(!data.server_name.is_empty());
+    assert!(data.sign_in_url.is_none());
+    assert_eq!(
+        data.download_url.as_deref(),
+        Some("https://example.invalid/main")
+    );
+    assert_eq!(data.battle_pass_data.len(), 2);
+    assert_eq!(data.battle_pass_data[0].cur, 19);
+    assert_eq!(data.battle_pass_data[1].cur, 7800);
+    assert_eq!(data.battle_pass_data[1].total, 12000);
+    let new_tower = data.new_tower_data.as_ref().unwrap();
+    assert_eq!(new_tower.cur, 61961);
+    assert_eq!(new_tower.total, 0);
+    assert_eq!(new_tower.refresh_time_stamp, 1801512000);
+    let activity = data.activity_data.as_ref().unwrap();
+    assert!(activity.enabled);
+    assert_eq!(activity.end_time, 1799891999);
+    assert_eq!(activity.core_rewards.len(), 5);
+    assert_eq!(activity.core_rewards[0].status, Some(1));
+    assert_eq!(activity.core_rewards[1].status, Some(0));
 }
 
 trait FixtureExt {
@@ -280,6 +377,72 @@ fn role_list_filters_wuwa_roles() {
     let picked = pick_wuwa_role(&roles).unwrap();
     assert_eq!(picked.role_id, "100000001");
     assert_eq!(picked.server_id, "srv");
+}
+
+#[test]
+fn role_list_parses_string_user_id_and_prefers_default_role() {
+    let transport = MockTransport::new(|_| Ok(ROLE_LIST_FIXTURE.to_string()));
+    let client = KuroClient::new(&transport);
+    let roles = client.role_list("tok").unwrap();
+    assert_eq!(roles.len(), 2);
+    assert_eq!(roles[0].user_id, "200000001");
+    assert!(roles[0].is_default);
+    assert!(!roles[1].is_default);
+
+    let picked = pick_wuwa_role(&roles).unwrap();
+    assert_eq!(picked.role_id, "100000002");
+    let selected = find_wuwa_role(&roles, "100000003").unwrap();
+    assert_eq!(selected.role_id, "100000003");
+    assert!(find_wuwa_role(&roles, "999999999").is_none());
+}
+
+#[test]
+fn pick_wuwa_role_falls_back_when_no_default_flag() {
+    let roles = vec![
+        GameRole {
+            game_id: 3,
+            role_id: "100000001".into(),
+            server_id: "srv".into(),
+            ..Default::default()
+        },
+        GameRole {
+            game_id: 3,
+            role_id: "100000002".into(),
+            server_id: "srv".into(),
+            ..Default::default()
+        },
+    ];
+    let picked = pick_wuwa_role(&roles).unwrap();
+    assert_eq!(picked.role_id, "100000001");
+}
+
+#[test]
+fn game_role_user_id_accepts_string_and_number() {
+    let from_string: GameRole =
+        serde_json::from_str(r#"{"gameId":3,"userId":"200000001","roleId":"1"}"#).unwrap();
+    let from_number: GameRole =
+        serde_json::from_str(r#"{"gameId":3,"userId":200000001,"roleId":"1"}"#).unwrap();
+    assert_eq!(from_string.user_id, "200000001");
+    assert_eq!(from_number.user_id, "200000001");
+}
+
+#[test]
+fn role_list_parse_failure_keeps_detail() {
+    let transport = MockTransport::new(|_| {
+        Ok(json!({
+            "code": 0,
+            "data": [
+                {"gameId": 3, "userId": "200000001", "roleId": 12345, "serverId": "srv"}
+            ]
+        })
+        .to_string())
+    });
+    let client = KuroClient::new(&transport);
+    let error = client.role_list("tok").unwrap_err();
+    assert!(matches!(error, KuroError::Parse(_)));
+    let message = error.to_string();
+    assert!(message.contains("角色列表第 1 项"));
+    assert!(message.contains("invalid type"));
 }
 
 #[test]

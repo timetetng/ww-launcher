@@ -29,10 +29,12 @@ pub enum KuroError {
     CaptchaRequired,
     Api { code: i64, message: String },
     Json,
+    Parse(String),
     Http(String),
     Config(String),
     NotLoggedIn,
     NoRole,
+    RoleNotFound(String),
 }
 
 impl fmt::Display for KuroError {
@@ -54,12 +56,16 @@ impl fmt::Display for KuroError {
                 }
             }
             Self::Json => write!(f, "库街区接口返回不是有效 JSON"),
+            Self::Parse(message) => write!(f, "库街区响应解析失败：{message}"),
             Self::Http(message) => write!(f, "库街区接口请求失败：{message}"),
             Self::Config(message) => write!(f, "库街区配置错误：{message}"),
             Self::NotLoggedIn => {
                 write!(f, "尚未登录库街区账号，请先运行 ww-launcher kurobbs login")
             }
             Self::NoRole => write!(f, "库街区账号下没有鸣潮角色"),
+            Self::RoleNotFound(role_id) => {
+                write!(f, "库街区账号下没有角色 {role_id}")
+            }
         }
     }
 }
@@ -149,14 +155,18 @@ impl<'a> KuroClient<'a> {
         let headers = self.game_headers(token, "");
         let body = self.post(ROLE_LIST_PATH, headers, vec![("gameId", "3")])?;
         let envelope = parse_envelope(&body)?;
-        let roles = envelope
-            .data
-            .as_array()
-            .ok_or(KuroError::Json)?
-            .iter()
-            .filter_map(|item| serde_json::from_value::<GameRole>(item.clone()).ok())
-            .filter(|role| role.game_id == 0 || role.game_id == GAME_ID_WUWA)
-            .collect::<Vec<_>>();
+        let items = envelope.data.as_array().ok_or(KuroError::Json)?;
+        let mut roles = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            let game_id = item.get("gameId").and_then(Value::as_i64).unwrap_or(0);
+            if game_id != 0 && game_id != GAME_ID_WUWA {
+                continue;
+            }
+            let role = serde_json::from_value::<GameRole>(item.clone()).map_err(|error| {
+                KuroError::Parse(format!("角色列表第 {} 项：{error}", index + 1))
+            })?;
+            roles.push(role);
+        }
         Ok(roles)
     }
 
@@ -294,12 +304,29 @@ pub fn fetch_daily_with_refresh(
 }
 
 pub fn parse_daily(data: &Value) -> Result<DailyData, KuroError> {
-    serde_json::from_value(data.clone()).map_err(|_| KuroError::Json)
+    serde_json::from_value(data.clone())
+        .map_err(|error| KuroError::Parse(format!("每日数据：{error}")))
 }
 
 pub fn pick_wuwa_role(roles: &[GameRole]) -> Option<&GameRole> {
-    roles
+    let wuwa = roles
         .iter()
-        .find(|role| role.game_id == GAME_ID_WUWA && !role.role_id.is_empty())
-        .or_else(|| roles.iter().find(|role| !role.role_id.is_empty()))
+        .filter(|role| role.game_id == GAME_ID_WUWA && !role.role_id.is_empty())
+        .collect::<Vec<_>>();
+    if !wuwa.is_empty() {
+        return wuwa
+            .iter()
+            .copied()
+            .find(|role| role.is_default)
+            .or_else(|| wuwa.first().copied());
+    }
+    roles.iter().find(|role| !role.role_id.is_empty())
+}
+
+pub fn find_wuwa_role<'a>(roles: &'a [GameRole], role_id: &str) -> Option<&'a GameRole> {
+    roles.iter().find(|role| {
+        role.role_id == role_id
+            && !role.server_id.is_empty()
+            && (role.game_id == 0 || role.game_id == GAME_ID_WUWA)
+    })
 }

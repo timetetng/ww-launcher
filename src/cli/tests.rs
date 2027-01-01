@@ -644,7 +644,28 @@ fn parses_new_commands_options_and_config_path() {
     );
     assert_eq!(
         parse_args(&args(&["kurobbs", "daily"])).unwrap(),
-        Parsed::Run(test_global(None), Command::Kurobbs(KurobbsCmd::Daily))
+        Parsed::Run(
+            test_global(None),
+            Command::Kurobbs(KurobbsCmd::Daily { role: None })
+        )
+    );
+    assert_eq!(
+        parse_args(&args(&["kurobbs", "daily", "--role", "100000002"])).unwrap(),
+        Parsed::Run(
+            test_global(None),
+            Command::Kurobbs(KurobbsCmd::Daily {
+                role: Some("100000002".into()),
+            })
+        )
+    );
+    assert_eq!(
+        parse_args(&args(&["kurobbs", "daily", "--role=100000003"])).unwrap(),
+        Parsed::Run(
+            test_global(None),
+            Command::Kurobbs(KurobbsCmd::Daily {
+                role: Some("100000003".into()),
+            })
+        )
     );
     assert_eq!(
         parse_args(&args(&["kurobbs", "login"])).unwrap(),
@@ -704,7 +725,12 @@ fn kurobbs_daily_without_login_is_runtime_error() {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let io = CliIo::new(false, &mut stdout, &mut stderr);
-    let error = execute(global, Command::Kurobbs(KurobbsCmd::Daily), &io).unwrap_err();
+    let error = execute(
+        global,
+        Command::Kurobbs(KurobbsCmd::Daily { role: None }),
+        &io,
+    )
+    .unwrap_err();
     assert_eq!(error.kind, ErrorKind::Runtime);
     assert!(error.message.contains("尚未登录"));
     let _ = fs::remove_dir_all(&dir);
