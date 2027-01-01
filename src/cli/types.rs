@@ -17,6 +17,10 @@ impl Global {
             .map(runtime::expand_home)
             .unwrap_or_else(model::settings_path)
     }
+
+    pub(crate) fn wallpaper_dir(&self) -> PathBuf {
+        crate::wallpaper::pack_dir_for_settings(&self.settings_path())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

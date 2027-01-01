@@ -87,7 +87,7 @@ pub(crate) const HELP: &str = r#"ww-launcher - 鸣潮 · 潮汐驾驶台
   ww-launcher --config /tmp/settings.json config set wave_motion=false rotate_secs=30
   ww-launcher config set --json '{"wave_motion": false, "rotate_secs": 30}'
   ww-launcher config set env_vars 'FOO=bar; BAR=baz'
-  ww-launcher backend config set language zh-CN
+  ww-launcher backend config set lang zh
   ww-launcher game gacha --json
   ww-launcher game resume
   ww-launcher self-update --check --json

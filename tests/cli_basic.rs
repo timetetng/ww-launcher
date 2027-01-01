@@ -138,6 +138,53 @@ fn usage_errors_exit_two_without_creating_config() {
 }
 
 #[test]
+fn game_update_check_rejects_missing_game_directory() {
+    let env = TestEnv::new("game-update-missing-dir");
+    let missing = env.root.join("missing-game");
+    let missing_str = missing.to_str().unwrap();
+
+    let (value, output) = env.run_json(&[
+        "--json",
+        "--game-dir",
+        missing_str,
+        "game",
+        "update",
+        "--check",
+    ]);
+    assert_code(&output, 1);
+    assert_runtime_error(&value, "game.update");
+    assert!(
+        value["error"].as_str().unwrap().contains("游戏目录不存在"),
+        "payload: {value}"
+    );
+    assert!(!env.config.exists());
+
+    let (value, output) = env.run_json(&["--json", "config", "set", "game_dir", missing_str]);
+    assert_code(&output, 0);
+    assert_success(&value, "config.set");
+    let (value, output) = env.run_json(&["--json", "game", "update", "--check"]);
+    assert_code(&output, 1);
+    assert_runtime_error(&value, "game.update");
+    assert!(
+        value["error"].as_str().unwrap().contains("游戏目录不存在"),
+        "payload: {value}"
+    );
+
+    let existing = env.game_dir.to_str().unwrap();
+    let (value, output) = env.run_json(&[
+        "--json",
+        "--game-dir",
+        existing,
+        "game",
+        "update",
+        "--check",
+    ]);
+    assert_code(&output, 1);
+    assert_runtime_error(&value, "game.update");
+    assert!(!value["error"].as_str().unwrap().contains("游戏目录不存在"));
+}
+
+#[test]
 fn destructive_commands_require_yes_before_touching_files_or_backend() {
     let env = TestEnv::new("yes-guard");
     let cases: &[&[&str]] = &[

@@ -75,6 +75,7 @@ pub(crate) fn execute_backend_doctor(global: &Global) -> Result<Value, CliError>
         ),
     };
     let settings_path = global.settings_path();
+    let wallpaper_dir = wallpaper::pack_dir_for_settings(&settings_path);
     Ok(json!({
         "program": program,
         "is_managed": is_managed,
@@ -86,7 +87,7 @@ pub(crate) fn execute_backend_doctor(global: &Global) -> Result<Value, CliError>
         "config_path": settings_path.display().to_string(),
         "config_dir": settings_path.parent().map(|path| path.display().to_string()).unwrap_or_default(),
         "game_dir": game_dir.as_ref().map(|path| path.display().to_string()),
-        "wallpaper_dir": wallpaper::pack_dir().display().to_string(),
+        "wallpaper_dir": wallpaper_dir.display().to_string(),
         "checkpoint_path": checkpoint_path(global).display().to_string(),
         "game_log": runtime::game_log_path().display().to_string(),
         "version": env!("CARGO_PKG_VERSION"),
@@ -104,12 +105,13 @@ pub(crate) fn execute_paths(
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
+    let wallpaper_dir = wallpaper::pack_dir_for_settings(&settings_path);
     let client = spawn_backend().ok();
     let game_dir = resolve_optional_game_dir(&settings, global, client.as_ref());
     let mut data = json!({
         "config": config_dir.display().to_string(),
         "settings": settings_path.display().to_string(),
-        "wallpaper": wallpaper::pack_dir().display().to_string(),
+        "wallpaper": wallpaper_dir.display().to_string(),
         "backend": managed::backend_dir().display().to_string(),
         "game": game_dir.as_ref().map(|path| path.display().to_string()),
         "log": runtime::game_log_path().display().to_string(),

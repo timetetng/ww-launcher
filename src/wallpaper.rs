@@ -122,11 +122,15 @@ pub struct CustomImage {
     pub name: String,
 }
 
-pub fn pack_dir() -> PathBuf {
-    settings_path()
+pub fn pack_dir_for_settings(settings_path: &Path) -> PathBuf {
+    settings_path
         .parent()
         .map(|parent| parent.join("wallpapers"))
         .unwrap_or_else(|| PathBuf::from("wallpapers"))
+}
+
+pub fn pack_dir() -> PathBuf {
+    pack_dir_for_settings(&settings_path())
 }
 
 fn catalog() -> Vec<CatalogItem> {
@@ -228,8 +232,12 @@ fn is_valid(path: &Path, item: &CatalogItem) -> bool {
 }
 
 pub fn status() -> WallpaperPackStatus {
+    status_at(&pack_dir())
+}
+
+pub fn status_at(dir: &Path) -> WallpaperPackStatus {
     let items = catalog();
-    let dir = pack_dir();
+    let dir = dir.to_path_buf();
     let mut rows = Vec::with_capacity(items.len());
     let mut installed_count = 0usize;
     let mut total_bytes = 0u64;
@@ -385,6 +393,15 @@ fn download_one(
 
 pub fn fetch_pack(
     cancel: &AtomicBool,
+    on_progress: impl FnMut(WallpaperProgress),
+    log: impl FnMut(&'static str, String),
+) -> Result<WallpaperPackStatus, String> {
+    fetch_pack_at(&pack_dir(), cancel, on_progress, log)
+}
+
+pub fn fetch_pack_at(
+    dir: &Path,
+    cancel: &AtomicBool,
     mut on_progress: impl FnMut(WallpaperProgress),
     mut log: impl FnMut(&'static str, String),
 ) -> Result<WallpaperPackStatus, String> {
@@ -392,7 +409,7 @@ pub fn fetch_pack(
     if items.is_empty() {
         return Err("壁纸清单为空。".to_string());
     }
-    let dir = pack_dir();
+    let dir = dir.to_path_buf();
     fs::create_dir_all(&dir).map_err(|error| format!("无法创建壁纸目录：{error}"))?;
     let total_bytes: u64 = items.iter().map(|item| item.bytes).sum();
     let count = items.len();
@@ -454,11 +471,14 @@ pub fn fetch_pack(
         "success",
         format!("[完成] 官方壁纸包已就绪（{count} 张，校验通过）。"),
     );
-    Ok(status())
+    Ok(status_at(&dir))
 }
 
 pub fn remove_pack() -> Result<WallpaperPackStatus, String> {
-    let dir = pack_dir();
+    remove_pack_at(&pack_dir())
+}
+
+pub fn remove_pack_at(dir: &Path) -> Result<WallpaperPackStatus, String> {
     let mut first_error: Option<String> = None;
     if dir.is_dir() {
         for item in catalog() {
@@ -477,7 +497,7 @@ pub fn remove_pack() -> Result<WallpaperPackStatus, String> {
     if let Some(error) = first_error {
         return Err(format!("删除壁纸文件失败：{error}"));
     }
-    Ok(status())
+    Ok(status_at(dir))
 }
 
 fn is_supported_extension(path: &Path) -> bool {
@@ -637,6 +657,40 @@ mod tests {
             Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         );
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn pack_operations_follow_explicit_directory() {
+        let base = std::env::temp_dir().join(format!(
+            "ww-launcher-wallpaper-pack-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+
+        assert_eq!(
+            pack_dir_for_settings(Path::new("/tmp/other/settings.json")),
+            PathBuf::from("/tmp/other/wallpapers")
+        );
+        let dir = base.join("wallpapers");
+        fs::create_dir_all(&dir).unwrap();
+        let first_file = catalog()[0].file.clone();
+        fs::write(dir.join(&first_file), b"x").unwrap();
+
+        let status = status_at(&dir);
+        assert_eq!(status.dir, dir);
+        assert_eq!(status.installed_count, 0);
+
+        let removed = remove_pack_at(&dir).unwrap();
+        assert_eq!(removed.dir, dir);
+        assert!(!dir.join(&first_file).exists());
+
+        let custom_dir = base.join("custom-pack");
+        let cancelled = AtomicBool::new(true);
+        let error = fetch_pack_at(&custom_dir, &cancelled, |_| {}, |_, _| {}).unwrap_err();
+        assert_eq!(error, "已取消");
+        assert!(custom_dir.is_dir());
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

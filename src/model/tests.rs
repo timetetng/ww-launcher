@@ -196,6 +196,59 @@ fn config_wallpaper_must_match_current_source_pool() {
 }
 
 #[test]
+fn normalize_validates_pack_wallpaper_against_given_pack_dir_or_status() {
+    let dir = std::env::temp_dir().join(format!("ww-model-pack-dir-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let mut settings = AppSettings {
+        wallpaper: Some("pack:test-only".into()),
+        ..AppSettings::default()
+    };
+    settings.normalize_with_pack_dir(&dir);
+    assert_eq!(settings.wallpaper, None);
+
+    let pack = crate::wallpaper::WallpaperPackStatus {
+        installed_count: 1,
+        total_count: 1,
+        complete: true,
+        items: vec![crate::wallpaper::WallpaperPackItem {
+            order: 1,
+            id: "test-only".into(),
+            title: "Test".into(),
+            tab: "test".into(),
+            file: "test-only.jpg".into(),
+            source_url: String::new(),
+            width: 1,
+            height: 1,
+            bytes: 1,
+            sha256: "0".repeat(64),
+            position: String::new(),
+            accent: [0, 0, 0],
+            theme: None,
+            path: dir.join("test-only.jpg"),
+            installed: true,
+        }],
+        ..crate::wallpaper::WallpaperPackStatus::default()
+    };
+    let mut settings = AppSettings {
+        wallpaper: Some("pack:test-only".into()),
+        ..AppSettings::default()
+    };
+    settings.normalize_with_pack(&pack);
+    assert_eq!(settings.wallpaper.as_deref(), Some("pack:test-only"));
+
+    let mut defaults = AppSettings {
+        rotate_secs: 1,
+        ..AppSettings::default()
+    };
+    defaults.normalize();
+    assert_eq!(defaults.rotate_secs, 5);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn parses_clean_categories() {
     let categories = parse_clean_categories(&json!({
         "categories": [{

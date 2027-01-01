@@ -242,6 +242,34 @@ fn config_set_wallpaper_respects_current_source_pool() {
 }
 
 #[test]
+fn config_set_json_argument_parses_any_token_and_reports_json_errors() {
+    let env = TestEnv::new("config-json-argument");
+
+    for (raw, expected) in [
+        ("[1,2]", "JSON 对象"),
+        ("not-json", "JSON"),
+        ("{bad", "JSON"),
+    ] {
+        let (value, output) = env.run_json(&["--json", "config", "set", "--json", raw]);
+        assert_code(&output, 1);
+        assert_runtime_error(&value, "config.set");
+        let message = value["error"].as_str().unwrap();
+        assert!(message.contains(expected), "raw: {raw}, error: {message}");
+        assert!(!env.config.exists(), "raw: {raw} created config");
+    }
+
+    let output = env.run(&["config", "set", "--json", "[1,2]"]);
+    assert_code(&output, 1);
+    assert!(text(&output.stderr).contains("JSON 对象"));
+    assert!(!env.config.exists());
+
+    let (value, output) = env.run_json(&["config", "set", "rotate_secs", "30", "--json"]);
+    assert_code(&output, 0);
+    assert_success(&value, "config.set");
+    assert_eq!(value["data"]["value"], Value::from(30));
+}
+
+#[test]
 fn config_reset_preserves_game_dir_and_supports_keep() {
     let env = TestEnv::new("config-reset");
     let game_dir = env.game_dir.display().to_string();

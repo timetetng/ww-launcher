@@ -22,7 +22,11 @@ pub(crate) fn execute(global: Global, command: Command, io: &CliIo<'_>) -> Resul
         Command::Resource(command) => resource::execute_resource(&global, command, io),
         Command::Clean(command) => clean::execute_clean(&global, command, io),
         Command::Server(command) => server::execute_server(&global, command, io),
-        Command::Config(command) => config::run_config_at(command, &global.settings_path()),
+        Command::Config(command) => config::run_config_at_with_pack_dir(
+            command,
+            &global.settings_path(),
+            &global.wallpaper_dir(),
+        ),
         Command::Wallpaper(command) => wallpaper::execute_wallpaper(&global, command, io),
         Command::Backend(command) => backend::execute_backend(&global, command, io),
         Command::Doctor => diagnostics::execute_doctor(&global),

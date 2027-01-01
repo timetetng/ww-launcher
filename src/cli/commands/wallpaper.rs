@@ -110,17 +110,29 @@ pub(crate) fn wallpaper_direct_path(key: &str) -> Option<String> {
     (meta.is_file() || meta.is_dir()).then(|| candidate.to_string())
 }
 
+fn wallpaper_path_argument(key: &str) -> Option<&str> {
+    let trimmed = key.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(path) = trimmed.strip_prefix("custom:") {
+        return Some(path);
+    }
+    (std::path::Path::new(trimmed).is_absolute() || trimmed == "~" || trimmed.contains('/'))
+        .then_some(trimmed)
+}
+
 pub(crate) fn execute_wallpaper(
     global: &Global,
     command: WallpaperCmd,
     io: &CliIo<'_>,
 ) -> Result<Value, CliError> {
     match command {
-        WallpaperCmd::Status => Ok(wallpaper_status_json(&load_settings(global))),
+        WallpaperCmd::Status => Ok(wallpaper_status_json(global, &load_settings(global))),
         WallpaperCmd::Set { path, kind } => configure_custom_wallpaper(global, &path, kind),
         WallpaperCmd::Use { key, index } => {
             let settings = load_settings(global);
-            let pack = wallpaper::status();
+            let pack = wallpaper::status_at(&global.wallpaper_dir());
             let available = ops::available_wallpaper_keys_for(&settings, &pack);
             if let Some(index) = index {
                 if let Some(key) = key {
@@ -151,7 +163,7 @@ pub(crate) fn execute_wallpaper(
             if let Some(path) = wallpaper_direct_path(&key) {
                 return configure_custom_wallpaper(global, &path, None);
             }
-            if let Some(path) = key.strip_prefix("custom:") {
+            if let Some(path) = wallpaper_path_argument(&key) {
                 return configure_custom_wallpaper(global, path, None);
             }
             select_wallpaper_key(global, settings, &pack, &key)
@@ -164,23 +176,26 @@ pub(crate) fn execute_wallpaper(
                 ));
             }
             settings.wallpaper_source = source;
-            let pack = wallpaper::status();
+            let pack = wallpaper::status_at(&global.wallpaper_dir());
             let keys = ops::available_wallpaper_keys_for(&settings, &pack);
             settings.wallpaper = keys.first().cloned();
             save_settings(global, &settings)?;
-            Ok(wallpaper_status_json(&settings))
+            Ok(wallpaper_status_json(global, &settings))
         }
         WallpaperCmd::Remove { yes } => {
             require_yes(yes, "移除自定义壁纸设置")?;
             let mut settings = load_settings(global);
             ops::clear_custom_wallpaper(&mut settings);
             save_settings(global, &settings)?;
-            Ok(wallpaper_status_json(&settings))
+            Ok(wallpaper_status_json(global, &settings))
         }
-        WallpaperCmd::Pack(PackCmd::Status) => Ok(pack_json(&wallpaper::status())),
+        WallpaperCmd::Pack(PackCmd::Status) => {
+            Ok(pack_json(&wallpaper::status_at(&global.wallpaper_dir())))
+        }
         WallpaperCmd::Pack(PackCmd::Install) => {
             let token = CancelToken::new();
-            let result = wallpaper::fetch_pack(
+            let result = wallpaper::fetch_pack_at(
+                &global.wallpaper_dir(),
                 token.flag().as_ref(),
                 |progress| {
                     io.progress(
@@ -200,7 +215,8 @@ pub(crate) fn execute_wallpaper(
         }
         WallpaperCmd::Pack(PackCmd::Remove { yes }) => {
             require_yes(yes, "移除官方壁纸包")?;
-            let result = wallpaper::remove_pack().map_err(CliError::runtime)?;
+            let result =
+                wallpaper::remove_pack_at(&global.wallpaper_dir()).map_err(CliError::runtime)?;
             Ok(pack_json(&result))
         }
     }
