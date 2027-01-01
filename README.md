@@ -86,6 +86,15 @@ curl -fsSL https://raw.githubusercontent.com/timetetng/ww-launcher/main/skills/i
 
 `skills/install.sh --help` 查看 `--agent`、`--dir`、`--project` 等选项。
 
+Claude Code 也可以直接安装插件：
+
+```bash
+claude plugin marketplace add timetetng/ww-launcher
+claude plugin install ww-launcher@ww-launcher
+```
+
+发版时需同步 `.claude-plugin/marketplace.json` 的 `version`。
+
 ## 构建
 
 需要：
