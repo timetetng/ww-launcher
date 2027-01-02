@@ -12,8 +12,9 @@ use serde_json::{Value, json};
 use super::api::{
     BASE_DATA_PATH, CHALLENGE_DETAIL_PATH, CODE_BAT_EXPIRED, CODE_TOKEN_EXPIRED, KuroClient,
     KuroError, MATRIX_DETAIL_PATH, MATRIX_INDEX_PATH, ROLE_DATA_PATH, ROLE_DETAIL_PATH,
-    SLASH_DETAIL_PATH, SLASH_INDEX_PATH, TOWER_DETAIL_PATH, TOWER_INDEX_PATH,
-    fetch_daily_with_refresh, find_wuwa_role, parse_daily, pick_wuwa_role,
+    SIGN_IN_PATH, SIGN_IN_STATUS_PATH, SLASH_DETAIL_PATH, SLASH_INDEX_PATH, SignInResult,
+    TOWER_DETAIL_PATH, TOWER_INDEX_PATH, fetch_daily_with_refresh, find_wuwa_role, parse_daily,
+    pick_wuwa_role,
 };
 use super::battle::{
     parse_base_data, parse_challenge_details, parse_matrix_detail, parse_matrix_index,
@@ -21,8 +22,9 @@ use super::battle::{
     parse_tower_index,
 };
 use super::config::{
-    DailySnapshot, KurobbsConfig, config_path, load_config, load_snapshot, save_config,
-    save_snapshot, snapshot_path, snapshot_path_in,
+    DailySnapshot, KurobbsConfig, SignInRecord, config_path, load_config, load_sign_in_record,
+    load_snapshot, save_config, save_sign_in_record, save_snapshot, sign_in_path_in, signed_on,
+    snapshot_path, snapshot_path_in,
 };
 use super::http::{HttpRequest, Transport, decode_form, encode_form};
 use super::login::{handle_login_http, run_login_server};
@@ -76,6 +78,113 @@ fn temp_dir(tag: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+#[test]
+fn sign_in_record_round_trip_and_same_day_check() {
+    let dir = temp_dir("signin-record");
+    let path = sign_in_path_in(&dir, "100000001");
+    assert_eq!(load_sign_in_record(&path).unwrap(), None);
+    let record = SignInRecord {
+        last_sign_date: "2027-01-02".into(),
+        last_attempt_at: 123,
+        last_error: Some("temporary".into()),
+    };
+    save_sign_in_record(&path, &record).unwrap();
+    let loaded = load_sign_in_record(&path).unwrap().unwrap();
+    assert!(signed_on(&loaded, "2027-01-02"));
+    assert!(!signed_on(&loaded, "2027-01-03"));
+    assert_eq!(loaded.last_attempt_at, 123);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sign_in_endpoints_use_expected_headers_and_handle_codes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static SIGN_CALLS: AtomicUsize = AtomicUsize::new(0);
+    SIGN_CALLS.store(0, Ordering::SeqCst);
+    let transport = MockTransport::new(|request| {
+        if request.url.ends_with("/aki/roleBox/requestToken") {
+            assert_eq!(header(request, "b-at"), Some(""));
+            assert_eq!(header(request, "token"), Some("tok"));
+            let form = form_map(&request.form);
+            assert_eq!(form.get("roleId").map(String::as_str), Some("100000001"));
+            assert_eq!(form.get("serverId").map(String::as_str), Some("srv"));
+            return Ok(json!({"code": 0, "data": {"accessToken": "fresh-bat"}}).to_string());
+        }
+        if request.url.ends_with(SIGN_IN_STATUS_PATH) {
+            assert_eq!(header(request, "b-at"), Some("fresh-bat"));
+            assert_eq!(header(request, "token"), Some("tok"));
+            assert_eq!(
+                request
+                    .headers
+                    .iter()
+                    .find(|(key, _)| key == "devcode")
+                    .map(|(_, value)| value.as_str()),
+                Some("")
+            );
+            assert_eq!(header(request, "version"), Some("4.0.0"));
+            let form = form_map(&request.form);
+            assert_eq!(form.get("gameId").map(String::as_str), Some("3"));
+            assert_eq!(form.get("roleId").map(String::as_str), Some("100000001"));
+            assert_eq!(form.get("serverId").map(String::as_str), Some("srv"));
+            return Ok(json!({"code": 0, "data": {"isSigIn": false}}).to_string());
+        }
+        if request.url.ends_with(SIGN_IN_PATH) {
+            let call = SIGN_CALLS.fetch_add(1, Ordering::SeqCst);
+            if call == 0 {
+                assert_eq!(header(request, "b-at"), Some("stale-bat"));
+                return Ok(json!({"code": CODE_BAT_EXPIRED, "msg": "数据令牌已失效"}).to_string());
+            }
+            assert_eq!(header(request, "b-at"), Some("fresh-bat"));
+            assert_eq!(header(request, "token"), Some("tok"));
+            assert_eq!(
+                request
+                    .headers
+                    .iter()
+                    .find(|(key, _)| key == "devcode")
+                    .map(|(_, value)| value.as_str()),
+                Some("")
+            );
+            assert_eq!(header(request, "version"), Some("4.0.0"));
+            let form = form_map(&request.form);
+            assert_eq!(form.get("reqMonth").map(String::as_str), Some("01"));
+            return Ok(json!({"code": 0, "data": {}}).to_string());
+        }
+        Err("unexpected url".into())
+    });
+    let client = KuroClient::new(&transport);
+    let mut b_at = String::new();
+    assert!(
+        !client
+            .sign_in_status("tok", &mut b_at, "100000001", "srv")
+            .unwrap()
+    );
+    assert_eq!(b_at, "fresh-bat");
+    let mut b_at = "stale-bat".to_string();
+    assert_eq!(
+        client
+            .sign_in("tok", &mut b_at, "100000001", "srv", "01")
+            .unwrap(),
+        SignInResult::Signed
+    );
+    assert_eq!(b_at, "fresh-bat");
+    let duplicate = MockTransport::new(|request| {
+        if request.url.ends_with(SIGN_IN_PATH) {
+            let form = form_map(&request.form);
+            assert_eq!(form.get("reqMonth").map(String::as_str), Some("02"));
+            return Ok(json!({"code": 1511, "msg": "请勿重复签到"}).to_string());
+        }
+        Err("unexpected url".into())
+    });
+    let duplicate_client = KuroClient::new(&duplicate);
+    let mut b_at = "bat".to_string();
+    assert_eq!(
+        duplicate_client
+            .sign_in("tok", &mut b_at, "100000001", "srv", "02")
+            .unwrap(),
+        SignInResult::AlreadySigned
+    );
 }
 
 #[test]

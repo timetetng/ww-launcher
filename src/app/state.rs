@@ -210,6 +210,7 @@ impl LauncherView {
             stats: None,
             stats_busy: false,
             stats_sync_busy: false,
+            stats_sign_in_busy: false,
             selected_clean: Vec::new(),
             log_lookup: None,
             status_busy,
@@ -296,6 +297,7 @@ impl LauncherView {
         if page == Page::Home {
             view.refresh_stats(cx);
         }
+        view.auto_sign_in_on_startup(cx);
         view.refresh_setup(cx);
         view.check_updates(cx);
         view.maybe_open_onboarding(window, cx);
@@ -435,7 +437,9 @@ impl LauncherView {
                     } else if was_running && !this.launching {
                         crate::stats::finish_session_clean(crate::stats::unix_now());
                     }
-                    if this.page == Page::Home && this.home_stamina_tick_needed() {
+                    let stamina_active =
+                        this.page == Page::Home || matches!(this.modal, Modal::Stamina);
+                    if stamina_active && this.home_stamina_tick_needed() {
                         dirty = true;
                     }
                     if was_running

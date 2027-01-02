@@ -14,9 +14,9 @@ use ww_launcher::gacha::model::is_character_limited;
 use ww_launcher::gacha::stats::{GachaSummary, summarize as summarize_gacha};
 use ww_launcher::kurobbs::config::{
     DailySnapshot, config_path as kurobbs_config_path, load_config as load_kurobbs_config,
-    load_snapshot, snapshot_path,
+    load_sign_in_record, load_snapshot, local_date_string, sign_in_path, signed_on, snapshot_path,
 };
-use ww_launcher::kurobbs::icon::{energy_icon_url, ensure_icon_cached};
+use ww_launcher::kurobbs::icon::{energy_icon_url, ensure_icon_cached, store_energy_icon_url};
 use ww_launcher::kurobbs::model::DailyData;
 
 #[derive(Clone)]
@@ -42,9 +42,12 @@ pub struct KurobbsView {
     pub config_error: Option<String>,
     pub snapshot_error: Option<String>,
     pub role_name: String,
+    pub role_id: String,
+    pub signed_today: bool,
     pub fetched_at: i64,
     pub data: Option<DailyData>,
     pub icon_path: Option<PathBuf>,
+    pub store_icon_path: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -98,9 +101,12 @@ fn load_kurobbs() -> KurobbsView {
         config_error: None,
         snapshot_error: None,
         role_name: String::new(),
+        role_id: String::new(),
+        signed_today: false,
         fetched_at: 0,
         data: None,
         icon_path: None,
+        store_icon_path: None,
     };
     let role_id = match load_kurobbs_config(&config_path) {
         Ok(Some(config)) => {
@@ -119,11 +125,17 @@ fn load_kurobbs() -> KurobbsView {
     let Some(role_id) = role_id else {
         return view;
     };
+    view.role_id = role_id.clone();
+    view.signed_today = load_sign_in_record(&sign_in_path(&role_id))
+        .ok()
+        .flatten()
+        .is_some_and(|record| signed_on(&record, &local_date_string(stats::unix_now())));
     match load_snapshot(&snapshot_path(&role_id)) {
         Ok(Some(DailySnapshot {
             fetched_at, data, ..
         })) => {
             view.icon_path = energy_icon_url(&data).and_then(ensure_icon_cached);
+            view.store_icon_path = store_energy_icon_url(&data).and_then(ensure_icon_cached);
             view.fetched_at = fetched_at;
             if view.role_name.trim().is_empty() {
                 view.role_name = data.role_name.clone();
@@ -247,6 +259,31 @@ fn section_card(
         )
 }
 
+fn run_kurobbs_cli(subcommand: &str) -> Result<(), String> {
+    let executable =
+        std::env::current_exe().map_err(|error| format!("无法定位可执行文件：{error}"))?;
+    let config = crate::model::settings_path();
+    let output = std::process::Command::new(executable)
+        .arg("--config")
+        .arg(&config)
+        .arg("kurobbs")
+        .arg(subcommand)
+        .output()
+        .map_err(|error| format!("无法启动命令：{error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let detail = stderr
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| line.chars().take(200).collect::<String>())
+        .unwrap_or_else(|| format!("退出码 {:?}", output.status.code().unwrap_or(-1)));
+    Err(detail)
+}
+
 impl LauncherView {
     pub(crate) fn refresh_stats(&mut self, cx: &mut Context<Self>) {
         if self.stats_busy {
@@ -267,38 +304,54 @@ impl LauncherView {
         }
         self.stats_sync_busy = true;
         let tx = self.ui_tx.clone();
-        let executable = std::env::current_exe();
-        let config = crate::model::settings_path();
         thread::spawn(move || {
-            let result = match executable {
-                Ok(exe) => match std::process::Command::new(exe)
-                    .arg("--config")
-                    .arg(&config)
-                    .arg("kurobbs")
-                    .arg("daily")
-                    .output()
-                {
-                    Ok(output) if output.status.success() => Ok(()),
-                    Ok(output) => {
-                        let stderr = String::from_utf8_lossy(&output.stderr);
-                        let detail = stderr
-                            .lines()
-                            .rev()
-                            .map(str::trim)
-                            .find(|line| !line.is_empty())
-                            .map(|line| line.chars().take(200).collect::<String>())
-                            .unwrap_or_else(|| {
-                                format!("退出码 {:?}", output.status.code().unwrap_or(-1))
-                            });
-                        Err(detail)
-                    }
-                    Err(error) => Err(format!("无法启动命令：{error}")),
-                },
-                Err(error) => Err(format!("无法定位可执行文件：{error}")),
-            };
+            let result = run_kurobbs_cli("daily");
             let _ = tx.send(UiMessage::KurobbsSync(result));
         });
         cx.notify();
+    }
+
+    pub(crate) fn manual_sign_in(&mut self, cx: &mut Context<Self>) {
+        if self.stats_sign_in_busy {
+            return;
+        }
+        self.stats_sign_in_busy = true;
+        let tx = self.ui_tx.clone();
+        thread::spawn(move || {
+            let result = run_kurobbs_cli("signin");
+            let _ = tx.send(UiMessage::KurobbsSignIn {
+                manual: true,
+                result,
+            });
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn auto_sign_in_on_startup(&mut self, cx: &mut Context<Self>) {
+        let config_path = kurobbs_config_path(&crate::model::settings_path());
+        let Ok(Some(config)) = load_kurobbs_config(&config_path) else {
+            return;
+        };
+        if !config.has_token() {
+            return;
+        }
+        if let Some(account) = config.selected_account() {
+            let today = local_date_string(stats::unix_now());
+            if let Ok(Some(record)) = load_sign_in_record(&sign_in_path(account.role_id))
+                && signed_on(&record, &today)
+            {
+                return;
+            }
+        }
+        let tx = self.ui_tx.clone();
+        thread::spawn(move || {
+            let result = run_kurobbs_cli("signin");
+            let _ = tx.send(UiMessage::KurobbsSignIn {
+                manual: false,
+                result,
+            });
+        });
+        let _ = cx;
     }
 
     pub(crate) fn render_stats(&self, t: Palette, cx: &mut Context<Self>) -> impl IntoElement {

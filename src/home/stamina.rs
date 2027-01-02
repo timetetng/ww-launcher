@@ -1,12 +1,15 @@
 use super::stats_page::format_date_time;
 use super::*;
 use crate::app::Modal;
-use crate::components::{ButtonKind, card, small_button};
+use crate::components::{ButtonKind, card, small_button, soft_card, tag};
 use gpui_kit::{ObjectFit, img};
+use ww_launcher::kurobbs::config::local_offset;
+use ww_launcher::kurobbs::model::DailyData;
 
 const NEAR_FULL_PERCENT: i64 = 80;
 const SNAPSHOT_STALE_SECS: i64 = 24 * 3600;
-const MODAL_INNER_WIDTH: f32 = 412.0;
+const MODAL_PROGRESS_WIDTH: f32 = 388.0;
+const MODAL_MINI_WIDTH: f32 = 194.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EnergyLevel {
@@ -65,21 +68,180 @@ fn energy_stale(cur: i64, total: i64, refresh_time_stamp: i64, fetched_at: i64, 
     fetched_at > 0 && now.saturating_sub(fetched_at) > SNAPSHOT_STALE_SECS
 }
 
-fn countdown_label(cur: i64, total: i64, refresh_time_stamp: i64, now: i64) -> String {
-    if total > 0 && cur >= total {
-        return "已满".into();
+struct StaminaMiniItem {
+    label: String,
+    value: String,
+    remaining: Option<String>,
+}
+
+fn format_clock(local: &time::OffsetDateTime) -> String {
+    format!(
+        "{:02}:{:02}:{:02}",
+        local.hour(),
+        local.minute(),
+        local.second()
+    )
+}
+
+fn refresh_time_text(target: i64, now: i64) -> String {
+    if target <= 0 {
+        return "回满时间：待同步".into();
     }
-    if refresh_time_stamp <= 0 {
-        return "待同步".into();
+    if target <= now {
+        return "回满时间：待刷新".into();
     }
-    let remaining = refresh_time_stamp.saturating_sub(now);
+    let (Some(target_local), Some(now_local)) = (local_offset(target), local_offset(now)) else {
+        return "回满时间：—".into();
+    };
+    let day_diff = target_local.date().to_julian_day() - now_local.date().to_julian_day();
+    let clock = format_clock(&target_local);
+    match day_diff {
+        0 => format!("回满时间：今天 {clock}"),
+        1 => format!("回满时间：明天 {clock}"),
+        _ => format!(
+            "回满时间：{:02}-{:02} {clock}",
+            u8::from(target_local.month()),
+            target_local.day()
+        ),
+    }
+}
+
+fn remaining_text(target: i64, now: i64) -> Option<String> {
+    if target <= 0 {
+        return None;
+    }
+    let remaining = target.saturating_sub(now);
     if remaining <= 0 {
-        return "待刷新".into();
+        return Some("待刷新".into());
     }
-    let minutes = (remaining + 59) / 60;
-    let hours = minutes / 60;
-    let mins = minutes % 60;
-    format!("回满 {hours:02}:{mins:02}")
+    let days = remaining / 86_400;
+    if days >= 1 {
+        return Some(format!("余 {days} 天"));
+    }
+    let hours = (remaining + 3_599) / 3_600;
+    Some(format!("余 {hours} 时"))
+}
+
+fn stamina_mini_items(data: &DailyData, now: i64) -> Vec<StaminaMiniItem> {
+    let mut items = Vec::new();
+    if let Some(weekly) = &data.weekly_data {
+        items.push(StaminaMiniItem {
+            label: if weekly.name.trim().is_empty() {
+                "战歌重奏".to_string()
+            } else {
+                weekly.name.trim().to_string()
+            },
+            value: format!("{}/{}", weekly.cur.max(0), weekly.total.max(0)),
+            remaining: remaining_text(weekly.refresh_time_stamp, now),
+        });
+    }
+    if let Some(pass) = data.battle_pass_data.first() {
+        items.push(StaminaMiniItem {
+            label: "先约电台".to_string(),
+            value: format!("等级 {}", pass.cur.max(0)),
+            remaining: None,
+        });
+    }
+    if let Some(frame) = &data.weekly_frame_data {
+        items.push(StaminaMiniItem {
+            label: if frame.name.trim().is_empty() {
+                "周度游历".to_string()
+            } else {
+                frame.name.trim().to_string()
+            },
+            value: format!("{}/{}", frame.cur.max(0), frame.total.max(0)),
+            remaining: remaining_text(frame.refresh_time_stamp, now),
+        });
+    }
+    if let Some(tower) = &data.tower_data {
+        items.push(StaminaMiniItem {
+            label: if tower.name.trim().is_empty() {
+                "逆境深塔".to_string()
+            } else {
+                tower.name.trim().to_string()
+            },
+            value: format!("{}/{}", tower.cur.max(0), tower.total.max(0)),
+            remaining: remaining_text(tower.refresh_time_stamp, now),
+        });
+    }
+    if let Some(tower) = &data.slash_tower_data {
+        items.push(StaminaMiniItem {
+            label: if tower.name.trim().is_empty() {
+                "冥歌海墟".to_string()
+            } else {
+                tower.name.trim().to_string()
+            },
+            value: format!("{}/{}", tower.cur.max(0), tower.total.max(0)),
+            remaining: remaining_text(tower.refresh_time_stamp, now),
+        });
+    }
+    if let Some(rouge) = &data.weekly_rouge_data {
+        let label = rouge
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or("千道门扉")
+            .to_string();
+        let value = match (rouge.cur, rouge.total) {
+            (Some(cur), Some(total)) => format!("{}/{}", cur.max(0), total.max(0)),
+            _ => rouge.value.clone().unwrap_or_else(|| "—".into()),
+        };
+        items.push(StaminaMiniItem {
+            label,
+            value,
+            remaining: remaining_text(rouge.refresh_time_stamp.unwrap_or(0), now),
+        });
+    }
+    if let Some(tower) = &data.new_tower_data {
+        items.push(StaminaMiniItem {
+            label: if tower.name.trim().is_empty() {
+                "终焉矩阵".to_string()
+            } else {
+                tower.name.trim().to_string()
+            },
+            value: if tower.total > 0 {
+                format!("{}/{}", tower.cur.max(0), tower.total)
+            } else {
+                tower.cur.max(0).to_string()
+            },
+            remaining: remaining_text(tower.refresh_time_stamp, now),
+        });
+    }
+    items
+}
+
+fn stamina_mini_card(t: Palette, item: &StaminaMiniItem) -> gpui_kit::Div {
+    soft_card(t)
+        .w(px(MODAL_MINI_WIDTH))
+        .p(px(9.))
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .child(
+            div()
+                .text_size(px(10.5))
+                .text_color(t.text_muted)
+                .child(item.label.clone()),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .font_family(data_font())
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text)
+                        .child(item.value.clone()),
+                )
+                .when_some(item.remaining.clone(), |row, remaining| {
+                    row.child(div().text_size(px(10.)).text_color(t.gold).child(remaining))
+                }),
+        )
 }
 
 impl LauncherView {
@@ -171,6 +333,55 @@ impl LauncherView {
                 .object_fit(ObjectFit::Contain)
                 .into_any_element(),
         )
+    }
+
+    fn store_icon(&self, size: f32) -> Option<gpui_kit::AnyElement> {
+        let path = self
+            .stats
+            .as_ref()?
+            .kurobbs
+            .store_icon_path
+            .as_ref()?
+            .clone();
+        Some(
+            img(path)
+                .size(px(size))
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+        )
+    }
+
+    fn stamina_signin_button(
+        &self,
+        t: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let busy = self.stats_sign_in_busy;
+        div()
+            .id("home-stamina-signin")
+            .h(px(26.))
+            .px(px(6.))
+            .rounded(px(7.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(5.))
+            .when(!busy, |button| {
+                button
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(t.accent.opacity(0.1)).text_color(t.accent))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.manual_sign_in(cx);
+                    }))
+            })
+            .when(busy, |button| button.opacity(0.6))
+            .child(panel_icon(AppIcon::Check, 13., t.text_muted, false, false))
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(t.text_muted)
+                    .child(if busy { "签到中…" } else { "签到" }),
+            )
     }
 
     pub(crate) fn render_home_stamina_badge(
@@ -272,10 +483,82 @@ impl LauncherView {
         ))
     }
 
+    fn stamina_progress_row(
+        &self,
+        t: Palette,
+        label: &str,
+        note: Option<&str>,
+        cur: i64,
+        total: i64,
+        color: Hsla,
+        icon: Option<gpui_kit::AnyElement>,
+    ) -> gpui_kit::Div {
+        let cur = cur.max(0);
+        let total = total.max(0);
+        let ratio = if total > 0 {
+            (cur as f32 / total as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let value = if total > 0 {
+            format!("{cur}/{total}")
+        } else {
+            cur.to_string()
+        };
+        let mut head = div().flex().flex_row().items_center().gap(px(8.));
+        if let Some(icon) = icon {
+            head = head.child(icon);
+        }
+        let mut label_box = div().flex().flex_col().child(
+            div()
+                .text_size(px(12.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.text)
+                .child(label.to_string()),
+        );
+        if let Some(note) = note {
+            label_box = label_box.child(
+                div()
+                    .text_size(px(10.5))
+                    .text_color(t.text_muted)
+                    .child(note.to_string()),
+            );
+        }
+        head = head.child(label_box).child(div().flex_1()).child(
+            div()
+                .font_family(data_font())
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color)
+                .child(value),
+        );
+        soft_card(t)
+            .w_full()
+            .p(px(11.))
+            .flex()
+            .flex_col()
+            .gap(px(7.))
+            .child(head)
+            .child(
+                div()
+                    .h(px(6.))
+                    .w_full()
+                    .rounded_full()
+                    .bg(color.opacity(0.16))
+                    .child(
+                        div()
+                            .h(px(6.))
+                            .w(px(MODAL_PROGRESS_WIDTH * ratio))
+                            .rounded_full()
+                            .bg(color),
+                    ),
+            )
+    }
+
     fn stamina_detail_body(
         &self,
         t: Palette,
-        data: &ww_launcher::kurobbs::model::DailyData,
+        data: &DailyData,
         view: &super::stats_page::KurobbsView,
         stale: bool,
         now: i64,
@@ -285,94 +568,79 @@ impl LauncherView {
         let total = energy.total.max(0);
         let level = energy_level(cur, total);
         let alert = level.is_alert();
-        let countdown = countdown_label(cur, total, energy.refresh_time_stamp, now);
-        let ratio = (cur as f32 / total as f32).clamp(0.0, 1.0);
         let title = if energy.name.trim().is_empty() {
             "结晶波片"
         } else {
             energy.name.trim()
         };
         let highlight = t.gold;
-        let value_color = if alert { highlight } else { t.text };
-        let countdown_color = if alert { highlight } else { t.text_secondary };
         let bar_color = if alert { highlight } else { t.accent };
         let role_name = if !data.role_name.trim().is_empty() {
             data.role_name.trim()
         } else {
             view.role_name.trim()
         };
-        let mut body = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_end()
-                    .justify_between()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_end()
-                            .gap(px(5.))
-                            .child(
-                                div()
-                                    .font_family(data_font())
-                                    .text_size(px(36.))
-                                    .line_height(px(36.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(value_color)
-                                    .child(cur.to_string()),
-                            )
-                            .child(
-                                div()
-                                    .font_family(data_font())
-                                    .text_size(px(14.))
-                                    .line_height(px(24.))
-                                    .text_color(t.text_muted)
-                                    .child(format!("/{total}")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(4.))
-                            .pb(px(4.))
-                            .child(icon(AppIcon::Timer, 12., countdown_color))
-                            .child(
-                                div()
-                                    .font_family(data_font())
-                                    .text_size(px(12.))
-                                    .font_weight(if alert {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .text_color(countdown_color)
-                                    .child(countdown),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .h(px(5.))
-                    .w_full()
-                    .rounded_full()
-                    .bg(bar_color.opacity(0.16))
-                    .child(
-                        div()
-                            .h(px(5.))
-                            .w(px(MODAL_INNER_WIDTH * ratio))
-                            .rounded_full()
-                            .bg(bar_color),
-                    ),
-            );
+        let uid = if !data.role_id.trim().is_empty() {
+            data.role_id.trim()
+        } else {
+            view.role_id.trim()
+        };
+        let mut body = div().w_full().flex().flex_col().gap(px(10.));
+        if !role_name.is_empty() || !uid.is_empty() {
+            let mut identity = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(8.));
+            if !role_name.is_empty() {
+                identity = identity.child(
+                    div()
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text)
+                        .child(role_name.to_string()),
+                );
+            }
+            if !uid.is_empty() {
+                identity = identity.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(t.text_muted)
+                        .child(format!("UID {uid}")),
+                );
+            }
+            body = body.child(identity);
+        }
+        let liveness = &data.liveness_data;
+        let sign_done = data.has_sign_in || view.signed_today;
+        let liveness_full = liveness.total > 0 && liveness.cur >= liveness.total;
+        body = body.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(tag(
+                    t,
+                    if sign_done {
+                        "签到已完成"
+                    } else {
+                        "签到未完成"
+                    },
+                    if sign_done { t.success } else { t.gold },
+                ))
+                .child(tag(
+                    t,
+                    if liveness_full {
+                        "活跃度已满"
+                    } else {
+                        "活跃度未满"
+                    },
+                    if liveness_full { t.success } else { t.gold },
+                )),
+        );
         if alert && !stale {
             let message = if level == EnergyLevel::Full {
                 format!("{title}已满，记得清体力")
@@ -395,6 +663,75 @@ impl LauncherView {
                     ),
             );
         }
+        body = body.child(self.stamina_progress_row(
+            t,
+            title,
+            None,
+            cur,
+            total,
+            bar_color,
+            self.energy_icon(20.),
+        ));
+        if let Some(store) = data
+            .store_energy_data
+            .as_ref()
+            .filter(|store| store.total > 0)
+        {
+            let label = if store.name.trim().is_empty() {
+                "结晶单质"
+            } else {
+                store.name.trim()
+            };
+            body = body.child(self.stamina_progress_row(
+                t,
+                label,
+                Some("备用体力"),
+                store.cur,
+                store.total,
+                t.success,
+                self.store_icon(20.),
+            ));
+        }
+        let liveness_label = if liveness.name.trim().is_empty() {
+            "活跃度"
+        } else {
+            liveness.name.trim()
+        };
+        body = body.child(self.stamina_progress_row(
+            t,
+            liveness_label,
+            None,
+            liveness.cur,
+            liveness.total,
+            t.accent,
+            None,
+        ));
+        let refresh_label = if total > 0 && cur >= total {
+            "回满时间：已满".to_string()
+        } else {
+            refresh_time_text(energy.refresh_time_stamp, now)
+        };
+        let refresh_color = if alert { highlight } else { t.text_secondary };
+        body = body.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(5.))
+                .child(icon(AppIcon::Timer, 12., refresh_color))
+                .child(
+                    div()
+                        .font_family(data_font())
+                        .text_size(px(12.))
+                        .font_weight(if alert {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(refresh_color)
+                        .child(refresh_label),
+                ),
+        );
         if stale {
             body = body.child(
                 div()
@@ -410,55 +747,20 @@ impl LauncherView {
                     .child("体力数据已过期，请点击「同步」更新。"),
             );
         }
-        let mut facts = div()
-            .pt(px(9.))
-            .border_t_1()
-            .border_color(t.border_soft)
-            .flex()
-            .flex_row()
-            .items_center()
-            .flex_wrap()
-            .gap(px(10.));
-        if !role_name.is_empty() {
-            facts = facts.child(home_fact(
-                t,
-                "角色",
-                role_name.to_string(),
-                t.text_secondary,
-            ));
+        let items = stamina_mini_items(data, now);
+        if !items.is_empty() {
+            body = body.child(
+                div()
+                    .pt(px(9.))
+                    .border_t_1()
+                    .border_color(t.border_soft)
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .children(items.iter().map(|item| stamina_mini_card(t, item))),
+            );
         }
-        let liveness = &data.liveness_data;
-        if liveness.total > 0 {
-            let label = if liveness.name.trim().is_empty() {
-                "活跃度".to_string()
-            } else {
-                liveness.name.trim().to_string()
-            };
-            facts = facts.child(home_fact(
-                t,
-                label,
-                format!("{}/{}", liveness.cur, liveness.total),
-                t.text_secondary,
-            ));
-        }
-        if let Some(store) = data
-            .store_energy_data
-            .as_ref()
-            .filter(|store| store.total > 0)
-        {
-            let label = if store.name.trim().is_empty() {
-                "备用体力（结晶单质）".to_string()
-            } else {
-                store.name.trim().to_string()
-            };
-            facts = facts.child(home_fact(
-                t,
-                label,
-                format!("{}/{}", store.cur, store.total),
-                t.text_secondary,
-            ));
-        }
-        body = body.child(facts);
         if view.fetched_at > 0 {
             body = body.child(
                 div()
@@ -478,7 +780,7 @@ impl LauncherView {
         let now = crate::stats::unix_now();
         let state = self.stamina_state(now);
         let view = self.stats.as_ref().map(|stats| &stats.kurobbs);
-        let show_sync = matches!(
+        let show_actions = matches!(
             state,
             StaminaState::Ready
                 | StaminaState::Expired
@@ -491,8 +793,16 @@ impl LauncherView {
                 .when_some(self.energy_icon(15.), |title, icon| title.child(icon))
                 .child("体力"),
         );
-        if show_sync {
-            heading = heading.child(self.stamina_sync_button(t, cx));
+        if show_actions {
+            heading = heading.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(self.stamina_signin_button(t, cx))
+                    .child(self.stamina_sync_button(t, cx)),
+            );
         }
         let mut content = div().w_full().flex().flex_col().gap(px(12.)).child(heading);
         match state {
@@ -604,15 +914,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn countdown_reports_full_and_remaining_time() {
-        assert_eq!(countdown_label(240, 240, 0, 1_000), "已满");
+    fn refresh_time_reports_missing_and_expired_states() {
+        assert_eq!(refresh_time_text(0, 1_000), "回满时间：待同步");
+        assert_eq!(refresh_time_text(1_000, 1_000), "回满时间：待刷新");
+        assert!(refresh_time_text(1_000 + 3_600, 1_000).starts_with("回满时间："));
+    }
+
+    #[test]
+    fn remaining_text_marks_days_and_hours() {
+        let now = 1_000_000;
         assert_eq!(
-            countdown_label(210, 240, 1_000 + 3_600, 1_000),
-            "回满 01:00"
+            remaining_text(now + 2 * 86_400 + 5, now),
+            Some("余 2 天".into())
         );
-        assert_eq!(countdown_label(210, 240, 1_000 + 59, 1_000), "回满 00:01");
-        assert_eq!(countdown_label(210, 240, 1_000, 1_000), "待刷新");
-        assert_eq!(countdown_label(210, 240, 0, 1_000), "待同步");
+        assert_eq!(remaining_text(now + 3 * 3_600, now), Some("余 3 时".into()));
+        assert_eq!(remaining_text(now, now), Some("待刷新".into()));
+        assert_eq!(remaining_text(0, now), None);
+    }
+
+    #[test]
+    fn mini_items_cover_daily_widgets() {
+        let data: DailyData =
+            serde_json::from_str(include_str!("../kurobbs/fixtures/daily.json")).unwrap();
+        let now = 1_767_225_600 - 2 * 86_400;
+        let items = stamina_mini_items(&data, now);
+        let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+        assert!(labels.contains(&"周本"));
+        assert!(labels.contains(&"先约电台"));
+        assert!(labels.contains(&"周度游历"));
+        assert!(labels.contains(&"逆境深塔"));
+        assert!(labels.contains(&"冥歌海墟"));
+        assert!(labels.iter().any(|label| label.starts_with("千道门扉")));
+        let tower = items
+            .iter()
+            .find(|item| item.label == "逆境深塔")
+            .expect("tower item");
+        assert_eq!(tower.value, "24/30");
+        assert_eq!(tower.remaining.as_deref(), Some("余 2 天"));
+        let battle = items
+            .iter()
+            .find(|item| item.label == "先约电台")
+            .expect("battle pass item");
+        assert_eq!(battle.value, "等级 12");
     }
 
     #[test]

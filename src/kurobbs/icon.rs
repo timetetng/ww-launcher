@@ -16,6 +16,11 @@ pub fn energy_icon_url(data: &DailyData) -> Option<&str> {
     (!url.is_empty()).then_some(url)
 }
 
+pub fn store_energy_icon_url(data: &DailyData) -> Option<&str> {
+    let url = data.store_energy_data.as_ref()?.img.as_deref()?.trim();
+    (!url.is_empty()).then_some(url)
+}
+
 pub fn ensure_icon_cached(url: &str) -> Option<PathBuf> {
     let url = url.trim();
     if !(url.starts_with("https://") || url.starts_with("http://")) {
@@ -58,7 +63,7 @@ fn valid_cache_file(path: &Path) -> bool {
 
 pub(crate) fn icon_path_in(root: &Path, url: &str) -> PathBuf {
     root.join(format!(
-        "energy-{:016x}.img",
+        "icon-{:016x}.img",
         stable_hash(url.trim().as_bytes())
     ))
 }
@@ -105,6 +110,16 @@ mod tests {
         );
         data.energy_data.img = "   ".into();
         assert_eq!(energy_icon_url(&data), None);
+        let mut store_only = DailyData::default();
+        store_only.store_energy_data = Some(StoreEnergyData {
+            img: Some(" https://example.invalid/store.png ".into()),
+            ..Default::default()
+        });
+        assert_eq!(
+            store_energy_icon_url(&store_only),
+            Some("https://example.invalid/store.png")
+        );
+        assert_eq!(energy_icon_url(&store_only), None);
     }
 
     #[test]

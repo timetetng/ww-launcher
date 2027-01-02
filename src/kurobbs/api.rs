@@ -21,6 +21,8 @@ pub const LOGIN_PATH: &str = "/user/loginForH5";
 pub const ROLE_LIST_PATH: &str = "/gamer/role/list";
 pub const REQUEST_TOKEN_PATH: &str = "/aki/roleBox/requestToken";
 pub const DAILY_PATH: &str = "/gamer/widget/game3/getData";
+pub const SIGN_IN_PATH: &str = "/encourage/signIn/v2";
+pub const SIGN_IN_STATUS_PATH: &str = "/encourage/signIn/initSignInV2";
 pub const BASE_DATA_PATH: &str = "/aki/roleBox/akiBox/baseData";
 pub const ROLE_DATA_PATH: &str = "/aki/roleBox/akiBox/roleData";
 pub const ROLE_DETAIL_PATH: &str = "/aki/roleBox/akiBox/getRoleDetail";
@@ -92,6 +94,12 @@ impl From<String> for KuroError {
     fn from(message: String) -> Self {
         Self::Config(message)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInResult {
+    Signed,
+    AlreadySigned,
 }
 
 #[derive(Clone, Copy)]
@@ -242,6 +250,79 @@ impl<'a> KuroClient<'a> {
         )?;
         let envelope = parse_envelope(&body)?;
         Ok(envelope.data)
+    }
+
+    pub fn sign_in_status(
+        &self,
+        token: &str,
+        b_at: &mut String,
+        role_id: &str,
+        server_id: &str,
+    ) -> Result<bool, KuroError> {
+        if b_at.trim().is_empty() {
+            *b_at = self.request_b_at(token, role_id, server_id)?;
+        }
+        let request = |b_at_value: &str| -> Result<bool, KuroError> {
+            let body = self.post(
+                SIGN_IN_STATUS_PATH,
+                self.sign_in_headers(token, b_at_value),
+                vec![
+                    ("gameId", "3"),
+                    ("serverId", server_id),
+                    ("roleId", role_id),
+                ],
+            )?;
+            let envelope = parse_envelope(&body)?;
+            Ok(envelope
+                .data
+                .get("isSigIn")
+                .and_then(Value::as_bool)
+                .unwrap_or(false))
+        };
+        match request(b_at.as_str()) {
+            Err(KuroError::BatExpired) => {
+                *b_at = self.request_b_at(token, role_id, server_id)?;
+                request(b_at.as_str())
+            }
+            other => other,
+        }
+    }
+
+    pub fn sign_in(
+        &self,
+        token: &str,
+        b_at: &mut String,
+        role_id: &str,
+        server_id: &str,
+        month: &str,
+    ) -> Result<SignInResult, KuroError> {
+        if b_at.trim().is_empty() {
+            *b_at = self.request_b_at(token, role_id, server_id)?;
+        }
+        let request = |b_at_value: &str| -> Result<SignInResult, KuroError> {
+            let body = self.post(
+                SIGN_IN_PATH,
+                self.sign_in_headers(token, b_at_value),
+                vec![
+                    ("gameId", "3"),
+                    ("serverId", server_id),
+                    ("roleId", role_id),
+                    ("reqMonth", month),
+                ],
+            )?;
+            match parse_envelope(&body) {
+                Ok(_) => Ok(SignInResult::Signed),
+                Err(KuroError::Api { code: 1511, .. }) => Ok(SignInResult::AlreadySigned),
+                Err(error) => Err(error),
+            }
+        };
+        match request(b_at.as_str()) {
+            Err(KuroError::BatExpired) => {
+                *b_at = self.request_b_at(token, role_id, server_id)?;
+                request(b_at.as_str())
+            }
+            other => other,
+        }
     }
 
     pub fn fetch_base_data(
@@ -495,6 +576,13 @@ impl<'a> KuroClient<'a> {
 
     fn headers_with_b_at<'b>(&self, token: &'b str, b_at: &'b str) -> Vec<(&'static str, &'b str)> {
         self.game_headers(token, b_at)
+    }
+
+    fn sign_in_headers<'b>(&self, token: &'b str, b_at: &'b str) -> Vec<(&'static str, &'b str)> {
+        let mut headers = self.game_headers(token, b_at);
+        headers.push(("devcode", ""));
+        headers.push(("version", "4.0.0"));
+        headers
     }
 }
 

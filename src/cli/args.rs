@@ -167,6 +167,12 @@ pub(crate) fn parse_kurobbs(tokens: &[String]) -> Result<KurobbsCmd, CliError> {
             }
             Ok(KurobbsCmd::Daily { role })
         }
+        "signin" => {
+            if let Some(extra) = rest.first() {
+                return Err(unexpected(extra));
+            }
+            Ok(KurobbsCmd::SignIn)
+        }
         other => Err(CliError::usage(format!("未知 kurobbs 子命令：{other}"))),
     }
 }

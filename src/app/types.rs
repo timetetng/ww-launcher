@@ -183,6 +183,7 @@ pub enum Modal {
     FontPicker(FontTarget),
     EditThemeColor,
     EditUpdateMirror(UpdateMirrorField),
+    Stamina,
     Onboarding,
 }
 
@@ -241,6 +242,10 @@ pub enum UiMessage {
     OnboardingDirPicked(Result<Option<PathBuf>, String>),
     Stats(StatsSnapshot),
     KurobbsSync(Result<(), String>),
+    KurobbsSignIn {
+        manual: bool,
+        result: Result<(), String>,
+    },
 }
 
 #[derive(Clone)]
@@ -293,6 +298,7 @@ pub struct LauncherView {
     pub stats: Option<StatsSnapshot>,
     pub stats_busy: bool,
     pub stats_sync_busy: bool,
+    pub stats_sign_in_busy: bool,
     pub selected_clean: Vec<String>,
     pub log_lookup: Option<LogLookup>,
     pub status_busy: bool,

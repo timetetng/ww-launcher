@@ -86,6 +86,7 @@ backend doctor
 kurobbs login [--token TOKEN]
 kurobbs status
 kurobbs daily [--role ROLE_ID]
+kurobbs signin
 
 doctor
 paths [--open [KEY]]
@@ -210,12 +211,14 @@ ww-launcher --json kurobbs login
 ww-launcher --json kurobbs login --token <token>
 ww-launcher --json kurobbs status
 ww-launcher --json kurobbs daily
+ww-launcher --json kurobbs signin
 ```
 
 - `kurobbs login` 默认启动 127.0.0.1 临时 HTTP 登录页，url 通过 stderr 日志输出（`请在浏览器打开：http://127.0.0.1:<port>/`），用户在浏览器用手机号 + 验证码或手动粘贴 token 完成登录后命令返回；最长等待 180 秒，超时报运行错误。这是唯一会等待交互的命令，agent 非交互场景优先用 `kurobbs login --token <token>`。
 - token 与 b-at 保存在 `settings.json` 同目录的 `kurobbs.json`（权限 0600），不进日志、stdout 或错误消息。`login` 返回 `logged_in`、`method`（`web`/`token`）、`config_path`。
 - `kurobbs status` 返回 `logged_in`、`config_path`、`has_b_at`、`role_id`、`role_name`、`server_id`、`updated_at` 和 `snapshot`（当前选中账号的每日快照 `fetched_at`/`role_id`/`server_id`/`cache_path`，未选账号或无快照时为 null）。
 - `kurobbs daily [--role ROLE_ID]` 拉取 `/gamer/widget/game3/getData` 每日数据（无角色信息或显式指定 `--role` 时先用 `/gamer/role/list` 解析，默认优先 `isDefault=true` 的鸣潮角色），b-at 为空或返回 10903 时自动调 `/aki/roleBox/requestToken` 刷新并重试一次；220 提示重新登录，data.geeTest=true 提示去网页人工完成极验。成功返回每日字段（`energyData`、`livenessData`、`storeEnergyData`、`battlePassData`、`towerData`、`slashTowerData`、`weeklyData`、`weeklyRougeData`、`newTowerData`、`weeklyFrameData`、`activityData`、`serverTime`、`serverName`、`signInUrl`、`downloadUrl` 等）以及 `fetched_at`、`cache_path`、`selected_role`（`role_id`/`role_name`/`server_id`）；stderr 日志会输出实际使用的角色；配置保存当前选中账号，快照按账号写入 `~/.local/share/ww-launcher/kurobbs/<roleId>/daily.json`，切换账号互不覆盖。
+- `kurobbs signin` 对当前账号执行库街区签到：先用 `/encourage/signIn/initSignInV2` 查询今日状态，未签时调用 `/encourage/signIn/v2`，b-at 为空或返回 10903 时自动刷新并重试一次；本地按日期记录在 `~/.local/share/ww-launcher/kurobbs/<roleId>/sign_in.json`，同一天再次执行直接跳过。返回 `signed`、`skipped`、`status`（`signed`/`already_signed`）、`date`、`role_id`、`cache_path`、`snapshot_updated`，刷新快照失败时附带 `daily_error`。GUI 启动时在已登录且今日未签时自动调用，失败静默记录；体力详情弹窗提供手动签到按钮。
 
 ### 后端与调试
 
