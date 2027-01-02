@@ -278,6 +278,7 @@ impl LauncherView {
             Page::Clean => self.refresh_clean(cx),
             Page::Stats => self.refresh_stats(cx),
             Page::Settings => {
+                self.refresh_kurobbs_config(cx);
                 self.refresh_config(cx);
                 self.icons_summary = Some(crate::ui_assets::icon_cache_summary());
             }
@@ -314,6 +315,20 @@ impl LauncherView {
             .detach();
         } else {
             self.previous_settings_tab = None;
+        }
+        if tab == SettingsTab::Kurobbs {
+            self.refresh_kurobbs_config(cx);
+            let has_token = self
+                .kurobbs_login
+                .config
+                .as_ref()
+                .is_some_and(|config| config.has_token());
+            if has_token
+                && self.kurobbs_login.accounts.is_empty()
+                && !self.kurobbs_login.accounts_busy
+            {
+                self.refresh_kurobbs_accounts(cx);
+            }
         }
         cx.notify();
     }

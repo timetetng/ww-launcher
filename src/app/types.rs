@@ -44,9 +44,40 @@ impl Page {
 pub enum SettingsTab {
     Appearance,
     Runtime,
+    Kurobbs,
     Maintenance,
     Config,
     About,
+}
+
+pub struct KurobbsLoginState {
+    pub config: Option<ww_launcher::kurobbs::config::KurobbsConfig>,
+    pub config_error: Option<String>,
+    pub accounts: Vec<ww_launcher::kurobbs::model::GameRole>,
+    pub accounts_busy: bool,
+    pub accounts_seq: u64,
+    pub accounts_error: Option<String>,
+    pub web_busy: bool,
+    pub web_url: Option<String>,
+    pub web_seq: u64,
+    pub web_cancel: Arc<AtomicBool>,
+}
+
+impl Default for KurobbsLoginState {
+    fn default() -> Self {
+        Self {
+            config: None,
+            config_error: None,
+            accounts: Vec::new(),
+            accounts_busy: false,
+            accounts_seq: 0,
+            accounts_error: None,
+            web_busy: false,
+            web_url: None,
+            web_seq: 0,
+            web_cancel: Arc::new(AtomicBool::new(false)),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -257,6 +288,18 @@ pub enum UiMessage {
         manual: bool,
         result: Result<(), String>,
     },
+    KurobbsAccounts {
+        seq: u64,
+        result: Result<(String, Vec<ww_launcher::kurobbs::model::GameRole>), String>,
+    },
+    KurobbsLoginReady {
+        seq: u64,
+        url: String,
+    },
+    KurobbsLoginDone {
+        seq: u64,
+        result: Result<String, String>,
+    },
 }
 
 #[derive(Clone)]
@@ -316,8 +359,11 @@ pub struct LauncherView {
     pub icons_summary: Option<crate::ui_assets::IconCacheSummary>,
     pub icons_result: Option<String>,
     pub stats_busy: bool,
+    pub stats_reload_pending: bool,
     pub stats_sync_busy: bool,
     pub stats_sign_in_busy: bool,
+    pub kurobbs_login: KurobbsLoginState,
+    pub kurobbs_token_input: Entity<InputState>,
     pub selected_clean: Vec<String>,
     pub log_lookup: Option<LogLookup>,
     pub status_busy: bool,

@@ -136,6 +136,10 @@ impl LauncherView {
                         self.icons_progress = None;
                     }
                 }
+                if self.stats_reload_pending {
+                    self.stats_reload_pending = false;
+                    self.refresh_stats(cx);
+                }
                 cx.notify();
             }
             UiMessage::KurobbsSync(result) => {
@@ -204,6 +208,61 @@ impl LauncherView {
                         }
                     }
                 }
+            }
+            UiMessage::KurobbsAccounts { seq, result } => {
+                if seq != self.kurobbs_login.accounts_seq {
+                    return;
+                }
+                self.kurobbs_login.accounts_busy = false;
+                match result {
+                    Ok((token, roles)) => {
+                        if let Err(error) = self.apply_kurobbs_accounts(&token, roles, cx) {
+                            self.kurobbs_login.accounts_error = Some(error);
+                        }
+                    }
+                    Err(error) => {
+                        self.kurobbs_login.accounts_error = Some(error);
+                    }
+                }
+            }
+            UiMessage::KurobbsLoginReady { seq, url } => {
+                if seq != self.kurobbs_login.web_seq || !self.kurobbs_login.web_busy {
+                    return;
+                }
+                self.kurobbs_login.web_url = Some(url.clone());
+                if let Err(error) = crate::app::open_kurobbs_login_url(&url) {
+                    self.notify_error(format!("无法打开浏览器：{error}"));
+                }
+            }
+            UiMessage::KurobbsLoginDone { seq, result } => {
+                if seq != self.kurobbs_login.web_seq || !self.kurobbs_login.web_busy {
+                    return;
+                }
+                self.kurobbs_login.web_busy = false;
+                self.kurobbs_login.web_url = None;
+                match result {
+                    Ok(token) => {
+                        match ww_launcher::kurobbs::login::save_token(
+                            &ww_launcher::kurobbs::config::config_path(
+                                &crate::model::settings_path(),
+                            ),
+                            &token,
+                        ) {
+                            Ok(config) => {
+                                self.apply_saved_kurobbs_token(config, "库街区登录成功", cx);
+                            }
+                            Err(error) => {
+                                self.kurobbs_login.config_error = Some(error.clone());
+                                self.notify_error(format!("保存库街区登录失败：{error}"));
+                            }
+                        }
+                    }
+                    Err(error) if error == ww_launcher::kurobbs::login::LOGIN_CANCELLED => {
+                        self.notify_ok("已取消库街区登录");
+                    }
+                    Err(error) => self.notify_error(format!("库街区登录失败：{error}")),
+                }
+                cx.notify();
             }
             UiMessage::RuntimeLog(line) => {
                 self.push_log("runtime", "info", line);

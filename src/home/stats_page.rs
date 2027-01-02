@@ -586,6 +586,8 @@ fn run_kurobbs_cli(subcommand: &str) -> Result<(), String> {
 impl LauncherView {
     pub(crate) fn refresh_stats(&mut self, cx: &mut Context<Self>) {
         if self.stats_busy {
+            self.stats_reload_pending = true;
+            cx.notify();
             return;
         }
         self.stats_busy = true;

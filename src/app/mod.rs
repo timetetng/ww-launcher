@@ -164,6 +164,7 @@ pub const TIER_LABELS: [(&str, &str); 3] = [("SD", "流畅"), ("HD", "高清"), 
 mod background;
 mod confirm;
 mod game_actions;
+mod kurobbs_login_actions;
 mod messages;
 mod settings_actions;
 mod state;
@@ -172,6 +173,7 @@ mod ui_state;
 mod update_actions;
 mod wallpaper_actions;
 
+pub(crate) use kurobbs_login_actions::open_kurobbs_login_url;
 pub use types::*;
 
 fn manifest_asset_root() -> PathBuf {
