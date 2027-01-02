@@ -5,6 +5,7 @@ mod clean;
 mod cli;
 mod components;
 mod config_parse;
+mod fonts;
 mod format;
 mod home;
 mod icons;
@@ -25,6 +26,7 @@ mod settings;
 mod stats;
 mod theme;
 mod transfer;
+mod ui_assets;
 mod wallpaper;
 mod wallpaper_keys;
 
@@ -40,6 +42,7 @@ fn main() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
+            fonts::load_bundled_fonts(cx);
             gpui_kit::init(cx);
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
             let options = WindowOptions {

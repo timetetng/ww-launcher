@@ -13,7 +13,7 @@ use gpui_kit::{Entity, Hsla};
 use serde_json::Value;
 use ww_launcher::backend::{BackendClient, BackendError};
 
-use crate::home::StatsSnapshot;
+use crate::home::{StatsSnapshot, StatsTab};
 use crate::logging::LogTone;
 use crate::model::{
     AppSettings, CleanCategory, ConfigSnapshot, LogLookup, RealStatus, ResourceTier, UpdateCheck,
@@ -241,6 +241,7 @@ pub enum UiMessage {
     OnboardingDirPicked(Result<Option<PathBuf>, String>),
     Stats(StatsSnapshot),
     KurobbsSync(Result<(), String>),
+    IconsSynced(crate::ui_assets::IconSyncOutcome),
 }
 
 #[derive(Clone)]
@@ -291,6 +292,10 @@ pub struct LauncherView {
     pub setup: Option<runtime::RuntimeStatus>,
     pub clean_categories: Option<Vec<CleanCategory>>,
     pub stats: Option<StatsSnapshot>,
+    pub stats_tab: StatsTab,
+    pub stats_abyss_difficulty: String,
+    pub stats_abyss_open: bool,
+    pub stats_icons_busy: bool,
     pub stats_busy: bool,
     pub stats_sync_busy: bool,
     pub selected_clean: Vec<String>,

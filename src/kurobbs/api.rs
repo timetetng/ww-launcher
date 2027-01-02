@@ -445,10 +445,63 @@ impl<'a> KuroClient<'a> {
         extra: Vec<(&str, &str)>,
         auth: AuthMode,
     ) -> Result<Value, KuroError> {
+        Ok(self
+            .fetch_game_entry(path, token, b_at, role_id, server_id, extra, auth)?
+            .1)
+    }
+
+    pub fn fetch_box_with_code(
+        &self,
+        path: &str,
+        token: &str,
+        b_at: &mut String,
+        role_id: &str,
+        server_id: &str,
+        extra: Vec<(&str, &str)>,
+    ) -> Result<(i64, Value), KuroError> {
+        self.fetch_game_entry(
+            path,
+            token,
+            b_at,
+            role_id,
+            server_id,
+            extra,
+            AuthMode::BoxOnly,
+        )
+    }
+
+    pub(crate) fn fetch_daily_with_code(
+        &self,
+        token: &str,
+        b_at: &mut String,
+        role_id: &str,
+        server_id: &str,
+    ) -> Result<(i64, Value), KuroError> {
+        self.fetch_game_entry(
+            DAILY_PATH,
+            token,
+            b_at,
+            role_id,
+            server_id,
+            vec![("type", "2"), ("sizeType", "1")],
+            AuthMode::WithToken,
+        )
+    }
+
+    fn fetch_game_entry(
+        &self,
+        path: &str,
+        token: &str,
+        b_at: &mut String,
+        role_id: &str,
+        server_id: &str,
+        extra: Vec<(&str, &str)>,
+        auth: AuthMode,
+    ) -> Result<(i64, Value), KuroError> {
         if b_at.trim().is_empty() {
             *b_at = self.request_b_at(token, role_id, server_id)?;
         }
-        let request = |b_at_value: &str| -> Result<Value, KuroError> {
+        let request = |b_at_value: &str| -> Result<(i64, Value), KuroError> {
             let mut form = vec![
                 ("gameId", "3"),
                 ("serverId", server_id),
@@ -461,7 +514,7 @@ impl<'a> KuroClient<'a> {
             };
             let body = self.post(path, headers, form)?;
             let envelope = parse_envelope(&body)?;
-            Ok(envelope.data)
+            Ok((envelope.code, envelope.data))
         };
         let first = request(b_at.as_str());
         match first {
@@ -551,16 +604,19 @@ pub fn fetch_daily_with_refresh(
     role_id: &str,
     server_id: &str,
 ) -> Result<DailyData, KuroError> {
-    let data = client.fetch_game_value(
-        DAILY_PATH,
-        token,
-        b_at,
-        role_id,
-        server_id,
-        vec![("type", "2"), ("sizeType", "1")],
-        AuthMode::WithToken,
-    )?;
+    let (_, data) = client.fetch_daily_with_code(token, b_at, role_id, server_id)?;
     parse_daily(&data)
+}
+
+pub fn fetch_daily_with_code(
+    client: &KuroClient<'_>,
+    token: &str,
+    b_at: &mut String,
+    role_id: &str,
+    server_id: &str,
+) -> Result<(i64, DailyData), KuroError> {
+    let (code, data) = client.fetch_daily_with_code(token, b_at, role_id, server_id)?;
+    Ok((code, parse_daily(&data)?))
 }
 
 pub fn parse_daily(data: &Value) -> Result<DailyData, KuroError> {

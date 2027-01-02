@@ -81,6 +81,8 @@ pub(crate) const HELP: &str = r#"ww-launcher - 鸣潮 · 潮汐驾驶台
   kurobbs login [--token TOKEN]       网页验证码登录或手动指定 token，凭据以 0600 存本机
   kurobbs status                      查看本地登录状态与每日快照时间
   kurobbs daily [--role ROLE_ID]      拉取每日数据并写入本地快照缓存；默认选 isDefault 角色
+  kurobbs sync [--role ROLE_ID]       抓取每日/深塔/海墟/矩阵/角色快照并写入本地缓存，同时预热图标
+  kurobbs icons [--prune]             按当前账号快照更新图标缓存；--prune 清理过期缓存
 
 诊断与更新：
   doctor                               汇总环境、工具、路径、运行环境与后端诊断信息

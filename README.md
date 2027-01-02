@@ -142,6 +142,8 @@ cargo test --locked
 | `src/render.rs` / `src/home/` / `src/install.rs` / `src/clean.rs` | 主页面、首页状态/进度/活动、安装页与清理页渲染 |
 | `src/settings/` / `src/modal/` / `src/onboarding/` / `src/onboarding_state.rs` | 设置页（外观/运行环境/维护）、按功能拆分的弹窗、首次启动引导与纯状态逻辑 |
 | `src/about.rs` | 关于页与启动器更新检查 |
+| `src/fonts.rs` / `src/ui_assets.rs` | 随仓字体加载与文本系统注册；战绩图标缓存命名、收集、manifest 增量更新与异步下载 |
+| `src/kurobbs/` | 库街区登录、每日/深塔/海墟/矩阵/角色快照抓取（`sync.rs`）、战绩模型、解析、角色链数与限定五星金数派生（`derive.rs`）、面板评分 |
 | `src/backend/` | 与 ww-manager 的协议通信客户端与事件解析（`protocol.rs`） |
 | `src/managed.rs` | 受管 ww-manager / uv 的安装与更新 |
 | `src/runtime/` | 运行环境、Proton/前缀/进程与游戏启动、日志路径 |
@@ -155,6 +157,10 @@ cargo test --locked
 | `skills/ww-launcher/` | Agent skill（SKILL.md） |
 | `skills/install.sh` | Agent skill 安装脚本 |
 | `.claude-plugin/marketplace.json` | Claude Code 插件市场清单 |
+
+### 战绩图标缓存
+
+统计页图标缓存在 `~/.local/share/ww-launcher/cache/icons/`（遵循 `XDG_DATA_HOME`，所有账号共用）。目录下的 `manifest.json` 记录每个图标文件（`role_<id>.png`、`buff_<id>.png`、`floor_<id>.png` 及每日组件/活动图文件名）对应的源 URL、大小、抓取时间与失败记录。每次按当前账号最新快照收集所需图标，只下载缺失、URL 变化、文件大小不符、超过 30 天或失败退避满 24 小时的条目；下载先写 `.part` 再原子替换。`ww-launcher kurobbs sync` 会顺带更新图标，`ww-launcher kurobbs icons [--prune]` 可单独预热或清理过期清单条目及其缓存文件；清理不会删除清单外文件。
 
 ### 更新检查
 

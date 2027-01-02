@@ -99,3 +99,52 @@ fn kurobbs_status_reads_snapshot_of_selected_account() {
     assert!(cache_path.ends_with("kurobbs/100000002/daily.json"));
     assert!(!value.to_string().contains(token));
 }
+
+#[test]
+fn kurobbs_icons_prune_removes_expired_entries_and_keeps_others() {
+    let env = TestEnv::new("kurobbs-icons");
+    let cache = env.home.join(".local/share/ww-launcher/cache/icons");
+    fs::create_dir_all(&cache).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    fs::write(cache.join("fresh.png"), b"fresh").unwrap();
+    fs::write(cache.join("old.png"), b"old").unwrap();
+    fs::write(cache.join("untracked.png"), b"keep").unwrap();
+    fs::write(
+        cache.join("manifest.json"),
+        json!({
+            "version": 1,
+            "entries": {
+                "fresh.png": {"url": "https://example.com/fresh.png", "size": 5, "fetched_at": now},
+                "old.png": {"url": "https://example.com/old.png", "size": 3, "fetched_at": 1}
+            },
+            "failures": {}
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let (value, output) = env.run_json(&["--json", "kurobbs", "icons", "--prune"]);
+    assert_code(&output, 0);
+    assert_success(&value, "kurobbs.icons");
+    assert_eq!(value["data"]["pruned"], json!(["old.png"]));
+    assert_eq!(value["data"]["kept"], json!(1));
+    assert!(cache.join("fresh.png").is_file());
+    assert!(!cache.join("old.png").exists());
+    assert!(cache.join("untracked.png").is_file());
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(cache.join("manifest.json")).unwrap()).unwrap();
+    assert!(manifest["entries"].get("fresh.png").is_some());
+    assert!(manifest["entries"].get("old.png").is_none());
+}
+
+#[test]
+fn kurobbs_icons_without_login_is_runtime_error() {
+    let env = TestEnv::new("kurobbs-icons-nologin");
+    let (value, output) = env.run_json(&["--json", "kurobbs", "icons"]);
+    assert_code(&output, 1);
+    assert_runtime_error(&value, "kurobbs.icons");
+    assert!(value["error"].as_str().unwrap().contains("尚未登录"));
+}

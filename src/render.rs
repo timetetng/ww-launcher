@@ -430,6 +430,7 @@ impl LauncherView {
     ) -> gpui_kit::AnyElement {
         let home = page == Page::Home;
         let clean = page == Page::Clean;
+        let stats = page == Page::Stats;
         let content = match page {
             Page::Home => self.render_home(t, cx).into_any_element(),
             Page::Install => self.render_install(t, cx).into_any_element(),
@@ -442,13 +443,14 @@ impl LauncherView {
             .size_full()
             .when(home || clean, |layer| layer.overflow_hidden())
             .when(!home && !clean, |layer| layer.overflow_y_scroll())
+            .when(stats, |layer| layer.bg(t.ink))
             .child(
                 div()
                     .id(("page-content", page as usize))
                     .when(home || clean, |inner| inner.size_full())
-                    .px(px(if home { 0. } else { 24. }))
-                    .pt(px(if home { 0. } else { 8. }))
-                    .pb(px(if home {
+                    .px(px(if home || stats { 0. } else { 24. }))
+                    .pt(px(if home || stats { 0. } else { 8. }))
+                    .pb(px(if home || stats {
                         0.
                     } else if clean {
                         16.

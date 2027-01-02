@@ -1,4 +1,5 @@
 use super::*;
+use crate::home::StatsTab;
 
 impl LauncherView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -208,6 +209,10 @@ impl LauncherView {
             setup: None,
             clean_categories: None,
             stats: None,
+            stats_tab: StatsTab::Gacha,
+            stats_abyss_difficulty: String::new(),
+            stats_abyss_open: false,
+            stats_icons_busy: false,
             stats_busy: false,
             stats_sync_busy: false,
             selected_clean: Vec::new(),

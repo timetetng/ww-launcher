@@ -32,6 +32,7 @@ use super::score::{
     energy_factor, panel_grade, panel_score, ratio_grade, score_echo, select_weight,
     stat_raw_score, total_echo_grade, total_echo_score,
 };
+use super::sync::sync_snapshots;
 
 const DAILY_FIXTURE: &str = include_str!("fixtures/daily.json");
 const DAILY_REAL_FIXTURE: &str = include_str!("fixtures/daily_real.json");
@@ -154,12 +155,14 @@ fn snapshot_path_and_cache_are_isolated_per_account() {
     let path_a = snapshot_path_in(&dir, "100000002");
     let path_b = snapshot_path_in(&dir, "100000003");
     let snapshot_a = DailySnapshot {
+        schema_version: super::config::SNAPSHOT_SCHEMA_VERSION,
         fetched_at: 100,
         role_id: "100000002".into(),
         server_id: "srv-a".into(),
         data: DailyData::from_fixture(),
     };
     let snapshot_b = DailySnapshot {
+        schema_version: super::config::SNAPSHOT_SCHEMA_VERSION,
         fetched_at: 200,
         role_id: "100000003".into(),
         server_id: "srv-b".into(),
@@ -182,6 +185,7 @@ fn snapshot_round_trip_with_timestamp() {
     let path = dir.join("daily.json");
     let data: DailyData = parse_daily(&serde_json::from_str(DAILY_FIXTURE).unwrap()).unwrap();
     let snapshot = DailySnapshot {
+        schema_version: super::config::SNAPSHOT_SCHEMA_VERSION,
         fetched_at: 1700000000,
         role_id: "100000001".into(),
         server_id: "srv".into(),
@@ -193,6 +197,59 @@ fn snapshot_round_trip_with_timestamp() {
     assert_eq!(loaded.role_id, "100000001");
     assert_eq!(loaded.data.role_name, "漂泊者");
     assert_eq!(loaded.data.energy_data.cur, 120);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sync_snapshots_writes_all_resources_with_schema_version_and_codes() {
+    let dir = temp_dir("sync");
+    let out_dir = dir.join("100000001");
+    let transport = MockTransport::new(|request| {
+        let path = request.url.trim_start_matches("https://api.kurobbs.com");
+        let (code, data) = match path {
+            super::api::DAILY_PATH => (0, json_fixture()),
+            ROLE_DATA_PATH => (200, fixture_value("role_data.json")),
+            TOWER_DETAIL_PATH => (200, fixture_value("tower.json")),
+            SLASH_DETAIL_PATH => (200, fixture_value("slash.json")),
+            MATRIX_DETAIL_PATH => (200, fixture_value("matrix.json")),
+            other => panic!("unexpected path {other}"),
+        };
+        Ok(json!({"code": code, "msg": "ok", "data": data}).to_string())
+    });
+    let client = KuroClient::new(&transport);
+    let mut b_at = "bat-value".to_string();
+    let report = sync_snapshots(&client, "tok", &mut b_at, "100000001", "srv", &out_dir).unwrap();
+    assert!(report.all_ok());
+    assert_eq!(
+        report.schema_version,
+        super::config::SNAPSHOT_SCHEMA_VERSION
+    );
+    let names: Vec<&str> = report
+        .resources
+        .iter()
+        .map(|resource| resource.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["daily", "tower", "slash", "matrix", "role"]);
+    assert_eq!(report.resources[0].code, Some(0));
+    assert_eq!(report.resources[1].code, Some(200));
+    for resource in &report.resources {
+        assert!(resource.ok, "{}", resource.name);
+        assert!(resource.bytes.unwrap() > 0);
+        let value: Value =
+            serde_json::from_str(&fs::read_to_string(&resource.path).unwrap()).unwrap();
+        assert_eq!(
+            value["schema_version"],
+            json!(super::config::SNAPSHOT_SCHEMA_VERSION)
+        );
+        assert!(value["fetched_at"].as_i64().unwrap() > 0);
+        assert_eq!(value["role_id"], json!("100000001"));
+    }
+    let tower: Value =
+        serde_json::from_str(&fs::read_to_string(out_dir.join("tower.json")).unwrap()).unwrap();
+    let list = tower["data"]["difficultyList"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["difficultyName"], json!("稳定区"));
+    assert_eq!(list[1]["difficultyName"], json!("深境区"));
     let _ = fs::remove_dir_all(&dir);
 }
 

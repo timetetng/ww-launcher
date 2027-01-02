@@ -126,15 +126,21 @@ impl LauncherView {
             }
             UiMessage::Stats(snapshot) => {
                 self.stats_busy = false;
+                let requests = crate::home::icon_requests_for_snapshot(&snapshot);
                 self.stats = Some(snapshot);
+                if !self.stats_icons_busy && !requests.is_empty() {
+                    let pending =
+                        crate::ui_assets::ensure_icons_for_ui(requests, self.ui_tx.clone());
+                    self.stats_icons_busy = !pending.is_empty();
+                }
                 cx.notify();
             }
             UiMessage::KurobbsSync(result) => {
                 self.stats_sync_busy = false;
                 match result {
                     Ok(()) => {
-                        self.push_log("kurobbs", "success", "库街区每日数据已同步");
-                        self.notify_ok("库街区每日数据已同步");
+                        self.push_log("kurobbs", "success", "库街区战绩已同步");
+                        self.notify_ok("库街区战绩已同步");
                     }
                     Err(error) => {
                         self.push_log("kurobbs", "error", format!("同步库街区失败：{error}"));
@@ -142,6 +148,24 @@ impl LauncherView {
                     }
                 }
                 self.refresh_stats(cx);
+            }
+            UiMessage::IconsSynced(outcome) => {
+                self.stats_icons_busy = false;
+                if !outcome.ready.is_empty() {
+                    self.push_log(
+                        "assets",
+                        "info",
+                        format!("图标缓存已更新 {} 个", outcome.ready.len()),
+                    );
+                }
+                if !outcome.failed.is_empty() {
+                    self.push_log(
+                        "assets",
+                        "warning",
+                        format!("图标下载失败：{}", outcome.failed.join("、")),
+                    );
+                }
+                cx.notify();
             }
             UiMessage::RuntimeLog(line) => {
                 self.push_log("runtime", "info", line);

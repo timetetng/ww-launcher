@@ -151,6 +151,10 @@ fn rejects_bad_arguments() {
         &["kurobbs", "login", "--bad"],
         &["kurobbs", "status", "extra"],
         &["kurobbs", "daily", "extra"],
+        &["kurobbs", "sync", "extra"],
+        &["kurobbs", "icons", "extra"],
+        &["kurobbs", "icons", "--bad"],
+        &["kurobbs", "icons", "--prune", "extra"],
     ];
     for case in cases {
         let error = parse_args(&args(case)).unwrap_err();
@@ -665,6 +669,36 @@ fn parses_new_commands_options_and_config_path() {
             Command::Kurobbs(KurobbsCmd::Daily {
                 role: Some("100000003".into()),
             })
+        )
+    );
+    assert_eq!(
+        parse_args(&args(&["kurobbs", "sync"])).unwrap(),
+        Parsed::Run(
+            test_global(None),
+            Command::Kurobbs(KurobbsCmd::Sync { role: None })
+        )
+    );
+    assert_eq!(
+        parse_args(&args(&["kurobbs", "sync", "--role=100000003"])).unwrap(),
+        Parsed::Run(
+            test_global(None),
+            Command::Kurobbs(KurobbsCmd::Sync {
+                role: Some("100000003".into()),
+            })
+        )
+    );
+    assert_eq!(
+        parse_args(&args(&["kurobbs", "icons"])).unwrap(),
+        Parsed::Run(
+            test_global(None),
+            Command::Kurobbs(KurobbsCmd::Icons { prune: false })
+        )
+    );
+    assert_eq!(
+        parse_args(&args(&["kurobbs", "icons", "--prune"])).unwrap(),
+        Parsed::Run(
+            test_global(None),
+            Command::Kurobbs(KurobbsCmd::Icons { prune: true })
         )
     );
     assert_eq!(

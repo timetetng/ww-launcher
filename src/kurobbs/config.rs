@@ -98,16 +98,30 @@ pub fn config_path(settings_path: &Path) -> PathBuf {
     settings_path.with_file_name("kurobbs.json")
 }
 
+pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
+
 pub fn snapshot_path(role_id: &str) -> PathBuf {
     snapshot_path_in(&data_home(), role_id)
 }
 
+pub fn snapshot_dir(role_id: &str) -> PathBuf {
+    snapshot_dir_in(&data_home(), role_id)
+}
+
+pub(crate) fn snapshot_dir_in(data_root: &Path, role_id: &str) -> PathBuf {
+    data_root.join("ww-launcher").join("kurobbs").join(role_id)
+}
+
 pub(crate) fn snapshot_path_in(data_root: &Path, role_id: &str) -> PathBuf {
-    data_root
-        .join("ww-launcher")
-        .join("kurobbs")
-        .join(role_id)
-        .join("daily.json")
+    snapshot_dir_in(data_root, role_id).join("daily.json")
+}
+
+pub fn snapshot_file(role_id: &str, name: &str) -> PathBuf {
+    snapshot_dir(role_id).join(format!("{name}.json"))
+}
+
+fn default_schema_version() -> u32 {
+    SNAPSHOT_SCHEMA_VERSION
 }
 
 fn data_home() -> PathBuf {
@@ -172,13 +186,25 @@ pub fn save_config(path: &Path, config: &KurobbsConfig) -> Result<(), String> {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DailySnapshot {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
     pub fetched_at: i64,
     pub role_id: String,
     pub server_id: String,
     pub data: DailyData,
 }
 
-pub fn save_snapshot(path: &Path, snapshot: &DailySnapshot) -> Result<(), String> {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Snapshot<T> {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
+    pub fetched_at: i64,
+    pub role_id: String,
+    pub server_id: String,
+    pub data: T,
+}
+
+pub fn save_snapshot<T: Serialize>(path: &Path, snapshot: &T) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|error| format!("无法创建库街区快照目录 {}：{error}", parent.display()))?;
@@ -194,12 +220,22 @@ pub fn save_snapshot(path: &Path, snapshot: &DailySnapshot) -> Result<(), String
 }
 
 pub fn load_snapshot(path: &Path) -> Result<Option<DailySnapshot>, String> {
+    load_snapshot_as(path)
+}
+
+pub fn load_data_snapshot<T: for<'de> Deserialize<'de>>(
+    path: &Path,
+) -> Result<Option<Snapshot<T>>, String> {
+    load_snapshot_as(path)
+}
+
+fn load_snapshot_as<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>, String> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("无法读取库街区快照 {}：{error}", path.display())),
     };
-    let snapshot: DailySnapshot = serde_json::from_str(&text)
+    let snapshot: T = serde_json::from_str(&text)
         .map_err(|_| format!("库街区快照格式错误：{}", path.display()))?;
     Ok(Some(snapshot))
 }
