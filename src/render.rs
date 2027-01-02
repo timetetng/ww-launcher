@@ -160,6 +160,11 @@ impl LauncherView {
     }
 
     fn render_topbar(&self, t: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let stamina_badge = if self.page == Page::Home {
+            self.render_home_stamina_badge(t, cx)
+        } else {
+            None
+        };
         let wallpaper = &self.wallpapers[self.current];
         let total = self.wallpapers.len();
         let position = self.current + 1;
@@ -288,6 +293,7 @@ impl LauncherView {
                     .items_center()
                     .justify_end()
                     .gap(px(8.))
+                    .when_some(stamina_badge, |row, badge| row.child(badge))
                     .child(
                         div()
                             .id("backend-badge")

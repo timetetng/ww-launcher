@@ -4,6 +4,7 @@ pub mod api;
 pub mod battle;
 pub mod config;
 pub mod http;
+pub mod icon;
 pub mod login;
 pub mod model;
 pub mod score;

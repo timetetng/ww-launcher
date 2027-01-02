@@ -1,6 +1,12 @@
+use super::stats_page::format_date_time;
 use super::*;
+use crate::app::Modal;
+use crate::components::{ButtonKind, card, small_button};
+use gpui_kit::{ObjectFit, img};
 
 const NEAR_FULL_PERCENT: i64 = 80;
+const SNAPSHOT_STALE_SECS: i64 = 24 * 3600;
+const MODAL_INNER_WIDTH: f32 = 412.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EnergyLevel {
@@ -13,6 +19,22 @@ impl EnergyLevel {
     fn is_alert(self) -> bool {
         !matches!(self, Self::Normal)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StaminaState {
+    Loading,
+    ConfigError,
+    NotLoggedIn,
+    SnapshotError,
+    NoData,
+    NoEnergy,
+    Expired,
+    Ready,
+}
+
+fn badge_visible(state: StaminaState) -> bool {
+    matches!(state, StaminaState::Ready | StaminaState::Expired)
 }
 
 fn energy_level(cur: i64, total: i64) -> EnergyLevel {
@@ -36,6 +58,13 @@ fn tick_needed(cur: i64, total: i64, refresh_time_stamp: i64, now: i64) -> bool 
     now <= refresh_time_stamp.saturating_add(2)
 }
 
+fn energy_stale(cur: i64, total: i64, refresh_time_stamp: i64, fetched_at: i64, now: i64) -> bool {
+    if total > 0 && cur < total && refresh_time_stamp > 0 && now > refresh_time_stamp {
+        return true;
+    }
+    fetched_at > 0 && now.saturating_sub(fetched_at) > SNAPSHOT_STALE_SECS
+}
+
 fn countdown_label(cur: i64, total: i64, refresh_time_stamp: i64, now: i64) -> String {
     if total > 0 && cur >= total {
         return "已满".into();
@@ -54,6 +83,35 @@ fn countdown_label(cur: i64, total: i64, refresh_time_stamp: i64, now: i64) -> S
 }
 
 impl LauncherView {
+    fn stamina_state(&self, now: i64) -> StaminaState {
+        let Some(stats) = &self.stats else {
+            return StaminaState::Loading;
+        };
+        let view = &stats.kurobbs;
+        if view.config_error.is_some() {
+            return StaminaState::ConfigError;
+        }
+        if !view.logged_in {
+            return StaminaState::NotLoggedIn;
+        }
+        if view.snapshot_error.is_some() {
+            return StaminaState::SnapshotError;
+        }
+        let Some(data) = &view.data else {
+            return StaminaState::NoData;
+        };
+        let energy = &data.energy_data;
+        let cur = energy.cur.max(0);
+        let total = energy.total.max(0);
+        if total <= 0 {
+            return StaminaState::NoEnergy;
+        }
+        if energy_stale(cur, total, energy.refresh_time_stamp, view.fetched_at, now) {
+            return StaminaState::Expired;
+        }
+        StaminaState::Ready
+    }
+
     pub(crate) fn home_stamina_tick_needed(&self) -> bool {
         let now = crate::stats::unix_now();
         self.stats.as_ref().is_some_and(|stats| {
@@ -105,159 +163,136 @@ impl LauncherView {
             )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn stamina_panel(
-        &self,
-        t: Palette,
-        cx: &mut Context<Self>,
-        border: Hsla,
-        bg: Option<Hsla>,
-        accent: Hsla,
-        badge: Option<(&'static str, Hsla)>,
-        show_sync: bool,
-    ) -> gpui_kit::Div {
-        let panel = rail_panel(t, border).flex().flex_col();
-        let panel = if let Some(bg) = bg {
-            panel.bg(bg)
-        } else {
-            panel
-        };
-        let mut title = panel_title(t)
-            .child(icon(AppIcon::Timer, 15., accent))
-            .child("体力");
-        if let Some((label, color)) = badge {
-            title = title.child(
-                div()
-                    .px(px(7.))
-                    .py(px(1.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(color.opacity(0.42))
-                    .bg(color.opacity(0.14))
-                    .text_size(px(10.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(color)
-                    .child(label),
-            );
-        }
-        let heading = panel_heading().child(title).when(show_sync, |heading| {
-            heading.child(self.stamina_sync_button(t, cx))
-        });
-        panel.child(heading)
+    fn energy_icon(&self, size: f32) -> Option<gpui_kit::AnyElement> {
+        let path = self.stats.as_ref()?.kurobbs.icon_path.as_ref()?.clone();
+        Some(
+            img(path)
+                .size(px(size))
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+        )
     }
 
-    pub(super) fn render_home_stamina(
+    pub(crate) fn render_home_stamina_badge(
         &self,
         t: Palette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let Some(stats) = &self.stats else {
-            return self
-                .stamina_panel(t, cx, t.border_soft, None, t.accent, None, false)
-                .child(
-                    div()
-                        .mt(px(9.))
-                        .text_size(px(11.5))
-                        .text_color(t.text_muted)
-                        .child("正在读取体力数据…"),
-                );
+    ) -> Option<gpui_kit::AnyElement> {
+        let now = crate::stats::unix_now();
+        let state = self.stamina_state(now);
+        if !badge_visible(state) {
+            return None;
+        }
+        let icon = self.energy_icon(13.);
+        let (label, color, border, bg, dot) = if state == StaminaState::Expired {
+            (
+                "--".to_string(),
+                t.text_muted,
+                t.border_soft,
+                t.panel,
+                false,
+            )
+        } else {
+            let stats = self.stats.as_ref().expect("stamina state requires stats");
+            let energy = &stats
+                .kurobbs
+                .data
+                .as_ref()
+                .expect("ready state has data")
+                .energy_data;
+            let cur = energy.cur.max(0);
+            let total = energy.total.max(0);
+            let level = energy_level(cur, total);
+            let label = format!("{cur}/{total}");
+            match level {
+                EnergyLevel::Normal => (label, t.accent, t.border, t.panel, false),
+                EnergyLevel::NearFull => (
+                    label,
+                    t.gold,
+                    t.gold.opacity(0.55),
+                    t.gold.opacity(0.12),
+                    false,
+                ),
+                EnergyLevel::Full => (
+                    label,
+                    t.gold,
+                    t.gold.opacity(0.75),
+                    t.gold.opacity(0.18),
+                    true,
+                ),
+            }
         };
-        let view = &stats.kurobbs;
-        if let Some(error) = &view.config_error {
-            return self
-                .stamina_panel(t, cx, t.error.opacity(0.4), None, t.error, None, false)
+        let text_color = if color == t.accent {
+            t.text_secondary
+        } else {
+            color
+        };
+        Some(
+            div()
+                .id("home-stamina-badge")
+                .h(px(30.))
+                .px(px(11.))
+                .rounded_full()
+                .bg(bg)
+                .border_1()
+                .border_color(border)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.))
+                .cursor_pointer()
+                .hover(move |style| style.bg(t.chip_hover).border_color(t.accent.opacity(0.6)))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.open_modal(Modal::Stamina, cx);
+                }))
+                .when_some(icon, |badge, icon| badge.child(icon))
                 .child(
                     div()
-                        .mt(px(9.))
-                        .text_size(px(11.5))
-                        .line_height(px(19.))
-                        .text_color(t.error)
-                        .child(format!("库街区配置异常：{error}")),
+                        .font_family(data_font())
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(text_color)
+                        .child(label),
                 )
-                .child(panel_note(t, "前往「数据统计」页查看登录与同步说明。"));
-        }
-        if !view.logged_in {
-            return self
-                .stamina_panel(t, cx, t.border_soft, None, t.accent, None, false)
-                .child(
-                    div()
-                        .mt(px(9.))
-                        .text_size(px(11.5))
-                        .line_height(px(19.))
-                        .text_color(t.text_muted)
-                        .child("尚未绑定库街区账号。前往「数据统计」页查看登录与同步方式。"),
-                );
-        }
-        if let Some(error) = &view.snapshot_error {
-            return self
-                .stamina_panel(t, cx, t.error.opacity(0.4), None, t.error, None, true)
-                .child(
-                    div()
-                        .mt(px(9.))
-                        .text_size(px(11.5))
-                        .line_height(px(19.))
-                        .text_color(t.error)
-                        .child(format!("库街区快照读取失败：{error}")),
-                );
-        }
-        let Some(data) = &view.data else {
-            return self
-                .stamina_panel(t, cx, t.border_soft, None, t.accent, None, true)
-                .child(
-                    div()
-                        .mt(px(9.))
-                        .text_size(px(11.5))
-                        .line_height(px(19.))
-                        .text_color(t.text_muted)
-                        .child("已登录库街区，但还没有每日快照。点击「同步」拉取。"),
-                );
-        };
+                .when(dot, |badge| {
+                    badge.child(div().size(px(6.)).rounded_full().bg(color))
+                })
+                .into_any_element(),
+        )
+    }
+
+    fn stamina_modal_actions(&self, t: Palette, cx: &mut Context<Self>) -> gpui_kit::Div {
+        div().flex().flex_row().justify_end().child(small_button(
+            "stamina-close",
+            "关闭",
+            ButtonKind::Outline,
+            t,
+            false,
+            cx.listener(|this, _: &ClickEvent, _, cx| this.close_modal(cx)),
+        ))
+    }
+
+    fn stamina_detail_body(
+        &self,
+        t: Palette,
+        data: &ww_launcher::kurobbs::model::DailyData,
+        view: &super::stats_page::KurobbsView,
+        stale: bool,
+        now: i64,
+    ) -> gpui_kit::Div {
         let energy = &data.energy_data;
         let cur = energy.cur.max(0);
         let total = energy.total.max(0);
-        if total <= 0 {
-            return self
-                .stamina_panel(t, cx, t.border_soft, None, t.accent, None, true)
-                .child(
-                    div()
-                        .mt(px(9.))
-                        .text_size(px(11.5))
-                        .line_height(px(19.))
-                        .text_color(t.text_muted)
-                        .child("快照里没有结晶波片数据，请稍后同步。"),
-                );
-        }
         let level = energy_level(cur, total);
         let alert = level.is_alert();
-        let now = crate::stats::unix_now();
         let countdown = countdown_label(cur, total, energy.refresh_time_stamp, now);
         let ratio = (cur as f32 / total as f32).clamp(0.0, 1.0);
-        let bar_width = RAIL_INNER_WIDTH * ratio;
         let title = if energy.name.trim().is_empty() {
             "结晶波片"
         } else {
             energy.name.trim()
         };
         let highlight = t.gold;
-        let border = if alert {
-            highlight.opacity(if level == EnergyLevel::Full {
-                0.62
-            } else {
-                0.42
-            })
-        } else {
-            t.border_soft
-        };
-        let bg = match level {
-            EnergyLevel::Full => Some(highlight.opacity(0.12)),
-            EnergyLevel::NearFull => Some(highlight.opacity(0.06)),
-            EnergyLevel::Normal => None,
-        };
-        let badge = match level {
-            EnergyLevel::Full => Some(("已满", highlight)),
-            EnergyLevel::NearFull => Some(("将满", highlight)),
-            EnergyLevel::Normal => None,
-        };
         let value_color = if alert { highlight } else { t.text };
         let countdown_color = if alert { highlight } else { t.text_secondary };
         let bar_color = if alert { highlight } else { t.accent };
@@ -266,19 +301,13 @@ impl LauncherView {
         } else {
             view.role_name.trim()
         };
-        let mut panel = self
-            .stamina_panel(
-                t,
-                cx,
-                border,
-                bg,
-                if alert { highlight } else { t.accent },
-                badge,
-                true,
-            )
+        let mut body = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
             .child(
                 div()
-                    .mt(px(10.))
                     .flex()
                     .flex_row()
                     .items_end()
@@ -293,8 +322,8 @@ impl LauncherView {
                             .child(
                                 div()
                                     .font_family(data_font())
-                                    .text_size(px(32.))
-                                    .line_height(px(32.))
+                                    .text_size(px(36.))
+                                    .line_height(px(36.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(value_color)
                                     .child(cur.to_string()),
@@ -302,8 +331,8 @@ impl LauncherView {
                             .child(
                                 div()
                                     .font_family(data_font())
-                                    .text_size(px(13.))
-                                    .line_height(px(22.))
+                                    .text_size(px(14.))
+                                    .line_height(px(24.))
                                     .text_color(t.text_muted)
                                     .child(format!("/{total}")),
                             ),
@@ -319,7 +348,7 @@ impl LauncherView {
                             .child(
                                 div()
                                     .font_family(data_font())
-                                    .text_size(px(11.5))
+                                    .text_size(px(12.))
                                     .font_weight(if alert {
                                         FontWeight::SEMIBOLD
                                     } else {
@@ -332,7 +361,6 @@ impl LauncherView {
             )
             .child(
                 div()
-                    .mt(px(8.))
                     .h(px(5.))
                     .w_full()
                     .rounded_full()
@@ -340,20 +368,19 @@ impl LauncherView {
                     .child(
                         div()
                             .h(px(5.))
-                            .w(px(bar_width))
+                            .w(px(MODAL_INNER_WIDTH * ratio))
                             .rounded_full()
                             .bg(bar_color),
                     ),
             );
-        if alert {
+        if alert && !stale {
             let message = if level == EnergyLevel::Full {
                 format!("{title}已满，记得清体力")
             } else {
                 format!("{title}快满了（{cur}/{total}），记得清体力")
             };
-            panel = panel.child(
+            body = body.child(
                 div()
-                    .mt(px(9.))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -361,23 +388,37 @@ impl LauncherView {
                     .child(icon(AppIcon::Warning, 13., highlight))
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(highlight)
                             .child(message),
                     ),
             );
         }
+        if stale {
+            body = body.child(
+                div()
+                    .rounded(px(10.))
+                    .bg(t.gold.opacity(0.1))
+                    .border_1()
+                    .border_color(t.gold.opacity(0.35))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .text_size(px(11.5))
+                    .line_height(px(18.))
+                    .text_color(t.gold)
+                    .child("体力数据已过期，请点击「同步」更新。"),
+            );
+        }
         let mut facts = div()
-            .mt(px(9.))
-            .pt(px(8.))
+            .pt(px(9.))
             .border_t_1()
             .border_color(t.border_soft)
             .flex()
             .flex_row()
             .items_center()
             .flex_wrap()
-            .gap(px(8.));
+            .gap(px(10.));
         if !role_name.is_empty() {
             facts = facts.child(home_fact(
                 t,
@@ -406,7 +447,7 @@ impl LauncherView {
             .filter(|store| store.total > 0)
         {
             let label = if store.name.trim().is_empty() {
-                "结晶单质".to_string()
+                "备用体力（结晶单质）".to_string()
             } else {
                 store.name.trim().to_string()
             };
@@ -417,7 +458,144 @@ impl LauncherView {
                 t.text_secondary,
             ));
         }
-        panel.child(facts)
+        body = body.child(facts);
+        if view.fetched_at > 0 {
+            body = body.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(t.text_muted)
+                    .child(format!("快照时间 {}", format_date_time(view.fetched_at))),
+            );
+        }
+        body
+    }
+
+    pub(crate) fn render_modal_stamina(
+        &self,
+        t: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let now = crate::stats::unix_now();
+        let state = self.stamina_state(now);
+        let view = self.stats.as_ref().map(|stats| &stats.kurobbs);
+        let show_sync = matches!(
+            state,
+            StaminaState::Ready
+                | StaminaState::Expired
+                | StaminaState::NoData
+                | StaminaState::NoEnergy
+                | StaminaState::SnapshotError
+        );
+        let mut heading = panel_heading().child(
+            panel_title(t)
+                .when_some(self.energy_icon(15.), |title, icon| title.child(icon))
+                .child("体力"),
+        );
+        if show_sync {
+            heading = heading.child(self.stamina_sync_button(t, cx));
+        }
+        let mut content = div().w_full().flex().flex_col().gap(px(12.)).child(heading);
+        match state {
+            StaminaState::Loading => {
+                content = content.child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(t.text_muted)
+                        .child("正在读取体力数据…"),
+                );
+            }
+            StaminaState::ConfigError => {
+                let error = view
+                    .and_then(|view| view.config_error.clone())
+                    .unwrap_or_default();
+                content = content
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(20.))
+                            .text_color(t.error)
+                            .child(format!("库街区配置异常：{error}")),
+                    )
+                    .child(self.stamina_modal_actions(t, cx));
+            }
+            StaminaState::NotLoggedIn => {
+                content = content
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(20.))
+                            .text_color(t.text_muted)
+                            .child("尚未登录库街区。"),
+                    )
+                    .child(self.stamina_modal_actions(t, cx));
+            }
+            StaminaState::SnapshotError => {
+                let error = view
+                    .and_then(|view| view.snapshot_error.clone())
+                    .unwrap_or_default();
+                content = content
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(20.))
+                            .text_color(t.error)
+                            .child(format!("库街区快照读取失败：{error}")),
+                    )
+                    .child(self.stamina_modal_actions(t, cx));
+            }
+            StaminaState::NoData => {
+                content = content
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(20.))
+                            .text_color(t.text_muted)
+                            .child("已登录库街区，但还没有每日快照。点击「同步」拉取。"),
+                    )
+                    .child(self.stamina_modal_actions(t, cx));
+            }
+            StaminaState::NoEnergy => {
+                content = content
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(20.))
+                            .text_color(t.text_muted)
+                            .child("快照里没有结晶波片数据，请稍后同步。"),
+                    )
+                    .child(self.stamina_modal_actions(t, cx));
+            }
+            StaminaState::Ready | StaminaState::Expired => {
+                let stats = self.stats.as_ref().expect("stamina state requires stats");
+                let view = &stats.kurobbs;
+                if let Some(data) = &view.data {
+                    content = content.child(self.stamina_detail_body(
+                        t,
+                        data,
+                        view,
+                        state == StaminaState::Expired,
+                        now,
+                    ));
+                }
+                content = content.child(self.stamina_modal_actions(t, cx));
+            }
+        }
+        card(t)
+            .w(px(460.))
+            .bg(t.panel_strong)
+            .p(px(24.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .text_size(px(19.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.text)
+                    .child("体力详情"),
+            )
+            .child(content)
+            .into_any_element()
     }
 }
 
@@ -453,5 +631,27 @@ mod tests {
         assert_eq!(energy_level(192, 240), EnergyLevel::NearFull);
         assert_eq!(energy_level(191, 240), EnergyLevel::Normal);
         assert_eq!(energy_level(0, 0), EnergyLevel::Normal);
+    }
+
+    #[test]
+    fn badge_hidden_without_login_or_ready_data() {
+        assert!(!badge_visible(StaminaState::Loading));
+        assert!(!badge_visible(StaminaState::ConfigError));
+        assert!(!badge_visible(StaminaState::NotLoggedIn));
+        assert!(!badge_visible(StaminaState::SnapshotError));
+        assert!(!badge_visible(StaminaState::NoData));
+        assert!(!badge_visible(StaminaState::NoEnergy));
+        assert!(badge_visible(StaminaState::Ready));
+        assert!(badge_visible(StaminaState::Expired));
+    }
+
+    #[test]
+    fn stale_marks_expired_refresh_and_old_snapshot() {
+        let day = SNAPSHOT_STALE_SECS;
+        assert!(!energy_stale(210, 240, 1_000, 100, 999));
+        assert!(energy_stale(210, 240, 1_000, 100, 1_003));
+        assert!(!energy_stale(240, 240, 1_000, 100, 5_000));
+        assert!(energy_stale(240, 240, 0, 100, 100 + day + 1));
+        assert!(!energy_stale(240, 240, 0, 0, 1_000_000));
     }
 }

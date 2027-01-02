@@ -16,6 +16,7 @@ use ww_launcher::kurobbs::config::{
     DailySnapshot, config_path as kurobbs_config_path, load_config as load_kurobbs_config,
     load_snapshot, snapshot_path,
 };
+use ww_launcher::kurobbs::icon::{energy_icon_url, ensure_icon_cached};
 use ww_launcher::kurobbs::model::DailyData;
 
 #[derive(Clone)]
@@ -43,6 +44,7 @@ pub struct KurobbsView {
     pub role_name: String,
     pub fetched_at: i64,
     pub data: Option<DailyData>,
+    pub icon_path: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -98,6 +100,7 @@ fn load_kurobbs() -> KurobbsView {
         role_name: String::new(),
         fetched_at: 0,
         data: None,
+        icon_path: None,
     };
     let role_id = match load_kurobbs_config(&config_path) {
         Ok(Some(config)) => {
@@ -120,6 +123,7 @@ fn load_kurobbs() -> KurobbsView {
         Ok(Some(DailySnapshot {
             fetched_at, data, ..
         })) => {
+            view.icon_path = energy_icon_url(&data).and_then(ensure_icon_cached);
             view.fetched_at = fetched_at;
             if view.role_name.trim().is_empty() {
                 view.role_name = data.role_name.clone();
@@ -177,7 +181,7 @@ fn format_duration(secs: u64) -> String {
     }
 }
 
-fn format_date_time(epoch: i64) -> String {
+pub(super) fn format_date_time(epoch: i64) -> String {
     if epoch <= 0 {
         return "—".into();
     }

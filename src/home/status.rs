@@ -33,8 +33,6 @@ impl LauncherView {
             .flex_col()
             .gap(px(10.));
 
-        rail = rail.child(self.render_home_stamina(t, cx));
-
         if let Some(progress) = home_progress {
             rail = rail.child(self.render_home_progress(t, &progress, cx));
         } else if show_resume {
