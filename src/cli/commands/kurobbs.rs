@@ -5,10 +5,10 @@ use ww_launcher::kurobbs::api::{
     KuroClient, KuroError, SignInResult, fetch_daily_with_refresh, find_wuwa_role, pick_wuwa_role,
 };
 use ww_launcher::kurobbs::config::{
-    DailySnapshot, KurobbsConfig, SNAPSHOT_SCHEMA_VERSION, config_path, load_config,
+    DailySnapshot, KurobbsConfig, SNAPSHOT_SCHEMA_VERSION, SyncState, config_path, load_config,
     load_sign_in_record, load_snapshot, local_date_string, local_month_string, save_config,
-    save_sign_in_record, save_snapshot, sign_in_path, signed_on, snapshot_dir, snapshot_path,
-    unix_now,
+    save_sign_in_record, save_snapshot, save_sync_state, sign_in_path, signed_on, snapshot_dir,
+    snapshot_path, sync_state_path, unix_now,
 };
 use ww_launcher::kurobbs::http::{ReqwestTransport, Transport};
 use ww_launcher::kurobbs::login::run_login_server_with_settings;
@@ -381,13 +381,22 @@ fn execute_sync(
     role: Option<String>,
     io: &CliIo<'_>,
 ) -> Result<Value, CliError> {
+    let transport = ReqwestTransport::new(Duration::from_secs(HTTP_TIMEOUT_SECS))
+        .map_err(|error| CliError::runtime(format!("无法初始化 HTTP 客户端：{error}")))?;
+    execute_sync_with_transport(path, role, io, &transport)
+}
+
+pub(crate) fn execute_sync_with_transport(
+    path: &std::path::Path,
+    role: Option<String>,
+    io: &CliIo<'_>,
+    transport: &dyn Transport,
+) -> Result<Value, CliError> {
     let mut config = load_config(path)
         .map_err(config_error)?
         .filter(KurobbsConfig::has_token)
         .ok_or_else(|| runtime(KuroError::NotLoggedIn))?;
-    let transport = ReqwestTransport::new(Duration::from_secs(HTTP_TIMEOUT_SECS))
-        .map_err(|error| CliError::runtime(format!("无法初始化 HTTP 客户端：{error}")))?;
-    let client = KuroClient::new(&transport);
+    let client = KuroClient::new(transport);
     let requested_role = role.map(|value| value.trim().to_string());
     let selected = ensure_account(&client, &mut config, path, requested_role.as_deref())?;
     let selected_role = json!({
@@ -448,6 +457,12 @@ fn execute_sync(
     if !report.all_ok() {
         let failed = report.failed_names().join("、");
         return Err(CliError::runtime(format!("部分战绩快照抓取失败：{failed}")));
+    }
+    let state = SyncState {
+        last_success_at: unix_now(),
+    };
+    if let Err(error) = save_sync_state(&sync_state_path(&role_id), &state) {
+        io.log("warning", &format!("保存同步时间失败：{error}"));
     }
     Ok(Value::Object(value))
 }

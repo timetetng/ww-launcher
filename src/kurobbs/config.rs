@@ -4,7 +4,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -129,6 +129,21 @@ pub fn sign_in_path(role_id: &str) -> PathBuf {
     sign_in_path_in(&data_home(), role_id)
 }
 
+pub const AUTO_SYNC_INTERVAL_SECS: i64 = 3600;
+pub const AUTO_SYNC_THROTTLE_SECS: u64 = 60;
+
+pub fn sync_state_path(role_id: &str) -> PathBuf {
+    sync_state_path_in(&data_home(), role_id)
+}
+
+pub(crate) fn sync_state_path_in(data_root: &Path, role_id: &str) -> PathBuf {
+    data_root
+        .join("ww-launcher")
+        .join("kurobbs")
+        .join(role_id)
+        .join("sync_state.json")
+}
+
 pub(crate) fn sign_in_path_in(data_root: &Path, role_id: &str) -> PathBuf {
     data_root
         .join("ww-launcher")
@@ -220,6 +235,61 @@ pub fn save_config(path: &Path, config: &KurobbsConfig) -> Result<(), String> {
     fs::set_permissions(path, permissions)
         .map_err(|error| format!("无法设置库街区配置权限 {}：{error}", path.display()))?;
     Ok(())
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncState {
+    #[serde(default)]
+    pub last_success_at: i64,
+}
+
+pub fn load_sync_state(path: &Path) -> Result<Option<SyncState>, String> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("无法读取同步记录 {}：{error}", path.display())),
+    };
+    let state: SyncState =
+        serde_json::from_str(&text).map_err(|_| format!("同步记录格式错误：{}", path.display()))?;
+    Ok(Some(state))
+}
+
+pub fn save_sync_state(path: &Path, state: &SyncState) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("无法创建同步记录目录 {}：{error}", parent.display()))?;
+    }
+    let text = serde_json::to_string_pretty(state)
+        .map_err(|error| format!("无法序列化同步记录：{error}"))?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, text)
+        .map_err(|error| format!("无法写入同步记录 {}：{error}", tmp.display()))?;
+    fs::rename(&tmp, path)
+        .map_err(|error| format!("无法更新同步记录 {}：{error}", path.display()))?;
+    Ok(())
+}
+
+pub fn sync_due(now: i64, last_success_at: Option<i64>) -> bool {
+    match last_success_at {
+        None => true,
+        Some(last) if last <= 0 => true,
+        Some(last) => now < last || now - last >= AUTO_SYNC_INTERVAL_SECS,
+    }
+}
+
+pub fn auto_sync_allowed(
+    now: i64,
+    last_success_at: Option<i64>,
+    in_flight: bool,
+    since_last_attempt: Option<Duration>,
+) -> bool {
+    if in_flight || !sync_due(now, last_success_at) {
+        return false;
+    }
+    match since_last_attempt {
+        None => true,
+        Some(elapsed) => elapsed >= Duration::from_secs(AUTO_SYNC_THROTTLE_SECS),
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

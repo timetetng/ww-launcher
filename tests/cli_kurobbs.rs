@@ -9,6 +9,27 @@ use std::thread;
 use common::{TestEnv, assert_code, assert_runtime_error, assert_success, parse_json};
 use serde_json::{Value, json};
 
+fn run_with_mock(env: &TestEnv, args: &[&str], body: String) -> (Value, std::process::Output) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 8192];
+        let _ = stream.read(&mut buffer);
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        stream.write_all(response.as_bytes()).unwrap();
+    });
+    let mut command = env.command(args);
+    command.env("WW_LAUNCHER_KUROBBS_BASE_URL", format!("http://{addr}"));
+    let output = command.output().expect("run ww-launcher binary");
+    server.join().unwrap();
+    (parse_json(&output), output)
+}
+
 fn run_login_with_mock(
     env: &TestEnv,
     token: &str,
@@ -72,6 +93,46 @@ fn kurobbs_login_status_and_missing_token_daily() {
     assert_code(&output, 1);
     assert_runtime_error(&value, "kurobbs.daily");
     assert!(value["error"].as_str().unwrap().contains("尚未登录"));
+}
+
+#[test]
+fn kurobbs_sync_failure_does_not_update_last_sync_state() {
+    let env = TestEnv::new("kurobbs-sync-failure");
+    let token = "env-secret-token-sync";
+    let (value, output) =
+        run_login_with_mock(&env, token, r#"{"code":0,"msg":"请求成功","data":[]}"#);
+    assert_code(&output, 0);
+    assert_success(&value, "kurobbs.login");
+
+    let file = env.config_dir.join("kurobbs.json");
+    let mut config: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    config["role_id"] = json!("100000002");
+    config["server_id"] = json!("srv-a");
+    config["role_name"] = json!("account-a");
+    config["b_at"] = json!("old-bat");
+    fs::write(&file, serde_json::to_string_pretty(&config).unwrap()).unwrap();
+
+    let state_dir = env.home.join(".local/share/ww-launcher/kurobbs/100000002");
+    fs::create_dir_all(&state_dir).unwrap();
+    let state_path = state_dir.join("sync_state.json");
+    fs::write(
+        &state_path,
+        json!({"last_success_at": 1700000000}).to_string(),
+    )
+    .unwrap();
+
+    let error_body = json!({"code": 220, "msg": "登录已过期", "data": null}).to_string();
+    let (value, output) = run_with_mock(&env, &["--json", "kurobbs", "sync"], error_body.clone());
+    assert_code(&output, 1);
+    assert_runtime_error(&value, "kurobbs.sync");
+    let state: Value = serde_json::from_str(&fs::read_to_string(&state_path).unwrap()).unwrap();
+    assert_eq!(state["last_success_at"], json!(1700000000));
+
+    fs::remove_file(&state_path).unwrap();
+    let (value, output) = run_with_mock(&env, &["--json", "kurobbs", "sync"], error_body);
+    assert_code(&output, 1);
+    assert_runtime_error(&value, "kurobbs.sync");
+    assert!(!state_path.exists());
 }
 
 #[test]

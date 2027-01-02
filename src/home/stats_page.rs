@@ -18,9 +18,10 @@ use ww_launcher::kurobbs::battle::{
     TowerDifficulty, TowerReport,
 };
 use ww_launcher::kurobbs::config::{
-    DailySnapshot, Snapshot, config_path as kurobbs_config_path,
+    DailySnapshot, Snapshot, auto_sync_allowed, config_path as kurobbs_config_path,
     load_config as load_kurobbs_config, load_data_snapshot, load_sign_in_record, load_snapshot,
-    local_date_string, sign_in_path, signed_on, snapshot_file, snapshot_path,
+    load_sync_state, local_date_string, sign_in_path, signed_on, snapshot_file, snapshot_path,
+    sync_state_path,
 };
 use ww_launcher::kurobbs::derive::{RoleIndex, select_abyss_difficulty};
 use ww_launcher::kurobbs::icon::{energy_icon_url, ensure_icon_cached, store_energy_icon_url};
@@ -785,13 +786,61 @@ impl LauncherView {
         if self.stats_sync_busy || self.stats_busy {
             return;
         }
+        self.start_kurobbs_sync(true, cx);
+    }
+
+    fn start_kurobbs_sync(&mut self, manual: bool, cx: &mut Context<Self>) {
         self.stats_sync_busy = true;
+        self.last_kurobbs_sync_attempt = Some(std::time::Instant::now());
         let tx = self.ui_tx.clone();
         thread::spawn(move || {
             let result = run_kurobbs_cli("sync");
-            let _ = tx.send(UiMessage::KurobbsSync(result));
+            let _ = tx.send(UiMessage::KurobbsSync { manual, result });
         });
         cx.notify();
+    }
+
+    pub(crate) fn auto_sync_kurobbs_on_startup(&mut self, cx: &mut Context<Self>) {
+        self.maybe_auto_sync_kurobbs(cx);
+    }
+
+    pub(crate) fn maybe_auto_sync_kurobbs(&mut self, cx: &mut Context<Self>) {
+        if self.stats_sync_busy {
+            return;
+        }
+        let config_path = kurobbs_config_path(&crate::model::settings_path());
+        let Ok(Some(config)) = load_kurobbs_config(&config_path) else {
+            return;
+        };
+        if !config.has_token() {
+            return;
+        }
+        let now = stats::unix_now();
+        let last_success = config
+            .selected_account()
+            .and_then(|account| {
+                load_sync_state(&sync_state_path(account.role_id))
+                    .ok()
+                    .flatten()
+            })
+            .map(|state| state.last_success_at);
+        let since_attempt = self.last_kurobbs_sync_attempt.map(|at| at.elapsed());
+        if !auto_sync_allowed(now, last_success, self.stats_sync_busy, since_attempt) {
+            return;
+        }
+        if self.stats_sign_in_busy {
+            self.pending_kurobbs_auto_sync = true;
+            return;
+        }
+        self.pending_kurobbs_auto_sync = false;
+        self.start_kurobbs_sync(false, cx);
+    }
+
+    pub(crate) fn flush_pending_kurobbs_auto_sync(&mut self, cx: &mut Context<Self>) {
+        if self.pending_kurobbs_auto_sync {
+            self.pending_kurobbs_auto_sync = false;
+            self.maybe_auto_sync_kurobbs(cx);
+        }
     }
 
     pub(crate) fn manual_sign_in(&mut self, cx: &mut Context<Self>) {
@@ -826,6 +875,10 @@ impl LauncherView {
                 return;
             }
         }
+        if self.stats_sign_in_busy {
+            return;
+        }
+        self.stats_sign_in_busy = true;
         let tx = self.ui_tx.clone();
         thread::spawn(move || {
             let result = run_kurobbs_cli("signin");

@@ -145,16 +145,29 @@ impl LauncherView {
                 }
                 cx.notify();
             }
-            UiMessage::KurobbsSync(result) => {
+            UiMessage::KurobbsSync { manual, result } => {
                 self.stats_sync_busy = false;
                 match result {
                     Ok(()) => {
-                        self.push_log("kurobbs", "success", "库街区战绩已同步");
-                        self.notify_ok("库街区战绩已同步");
+                        if manual {
+                            self.push_log("kurobbs", "success", "库街区战绩已同步");
+                            self.notify_ok("库街区战绩已同步");
+                        } else {
+                            self.push_log("kurobbs", "success", "库街区战绩已自动同步");
+                        }
+                        self.icons_summary = Some(crate::ui_assets::icon_cache_summary());
                     }
                     Err(error) => {
-                        self.push_log("kurobbs", "error", format!("同步库街区失败：{error}"));
-                        self.notify_error(format!("同步库街区失败：{error}"));
+                        if manual {
+                            self.push_log("kurobbs", "error", format!("同步库街区失败：{error}"));
+                            self.notify_error(format!("同步库街区失败：{error}"));
+                        } else {
+                            self.push_log(
+                                "kurobbs",
+                                "error",
+                                format!("自动同步库街区失败：{error}"),
+                            );
+                        }
                     }
                 }
                 self.refresh_stats(cx);
@@ -211,6 +224,7 @@ impl LauncherView {
                         }
                     }
                 }
+                self.flush_pending_kurobbs_auto_sync(cx);
             }
             UiMessage::KurobbsAccounts { seq, result } => {
                 if seq != self.kurobbs_login.accounts_seq {

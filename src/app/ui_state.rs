@@ -276,7 +276,10 @@ impl LauncherView {
                 self.refresh_resources(cx);
             }
             Page::Clean => self.refresh_clean(cx),
-            Page::Stats => self.refresh_stats(cx),
+            Page::Stats => {
+                self.refresh_stats(cx);
+                self.maybe_auto_sync_kurobbs(cx);
+            }
             Page::Settings => {
                 self.refresh_kurobbs_config(cx);
                 self.refresh_config(cx);
