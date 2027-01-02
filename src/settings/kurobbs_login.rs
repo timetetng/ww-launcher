@@ -179,15 +179,15 @@ impl LauncherView {
                                         .text_size(px(11.5))
                                         .line_height(px(18.))
                                         .text_color(t.text_muted)
-                                        .child("尚未绑定库街区。使用下方浏览器登录或手动粘贴 token 完成绑定。"),
+                                        .child("尚未绑定库街区。点击下方「在浏览器中登录」，或在手动登录中粘贴 token。"),
                                 )
                             }),
                     )
                     .child(div().h(px(1.)).bg(t.border_soft))
                     .child(section_title(
                         t,
-                        "浏览器登录",
-                        "打开本机临时登录页，用手机号验证码或手动粘贴 token 完成登录",
+                        "在浏览器中登录",
+                        "打开本机 127.0.0.1 登录页，在浏览器中完成手机号验证码登录；页面使用当前壁纸与主题色",
                     ))
                     .child(
                         div()
@@ -198,7 +198,7 @@ impl LauncherView {
                             .when(!web_busy, |row| {
                                 row.child(small_button(
                                     "kurobbs-login-start",
-                                    "开始登录",
+                                    "在浏览器中登录",
                                     ButtonKind::Filled,
                                     t,
                                     false,
@@ -297,8 +297,8 @@ impl LauncherView {
                     .child(div().h(px(1.)).bg(t.border_soft))
                     .child(section_title(
                         t,
-                        "手动填 token",
-                        "从库街区客户端或网页获取 token 后粘贴保存",
+                        "手动登录",
+                        "粘贴库街区客户端或网页获取的 token 完成绑定；手机号验证码登录请使用上方浏览器页面",
                     ))
                     .child(
                         div()
