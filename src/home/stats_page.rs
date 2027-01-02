@@ -609,6 +609,17 @@ fn icon_path(filename: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+fn slash_rank_icon(rank: &str, size: f32) -> Option<gpui_kit::AnyElement> {
+    let path = icon_path(crate::ui_assets::slash_score_icon(rank)?)?;
+    Some(
+        img(path)
+            .w(px(size))
+            .h(px(size))
+            .object_fit(ObjectFit::Contain)
+            .into_any_element(),
+    )
+}
+
 fn url_icon_path(url: Option<&str>) -> Option<PathBuf> {
     let filename = widget_icon_filename(url?)?;
     icon_path(&filename)
@@ -1337,12 +1348,14 @@ impl LauncherView {
                             .text_color(t.text)
                             .child(title),
                     )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(t.text_muted)
-                            .child(subtitle),
-                    ),
+                    .when(!subtitle.is_empty(), |col| {
+                        col.child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(t.text_muted)
+                                .child(subtitle),
+                        )
+                    }),
             );
         if let Some(right) = right {
             content = content.child(right);
@@ -2288,13 +2301,7 @@ impl LauncherView {
         };
         let report = &stored.data;
         let role_index = view.role_index.as_ref();
-        let title = self.screen_banner(
-            t,
-            BANNER_SLASH_ICON,
-            "冥歌海墟",
-            "无尽湍渊 + 7–11 层队伍",
-            None,
-        );
+        let title = self.screen_banner(t, BANNER_SLASH_ICON, "冥歌海墟", "", None);
         let mut difficulties: Vec<&SlashDifficulty> = report.difficulty_list.iter().collect();
         difficulties.sort_by_key(|difficulty| std::cmp::Reverse(difficulty.difficulty));
         let seas = div()
@@ -2320,28 +2327,14 @@ impl LauncherView {
                         cell.pl(px(18.)).border_l_1().border_color(t.border_soft)
                     })
                     .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_baseline()
-                            .justify_between()
-                            .gap(px(10.))
-                            .pb(px(5.))
-                            .child(
-                                div()
-                                    .font_family(SERIF)
-                                    .text_size(px(14.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(if active { t.text } else { t.text_secondary })
-                                    .child(difficulty_label),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_size(px(10.))
-                                    .text_color(t.text_muted)
-                                    .child("已得 / 上限"),
-                            ),
+                        div().flex().flex_row().items_baseline().pb(px(5.)).child(
+                            div()
+                                .font_family(SERIF)
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(if active { t.text } else { t.text_secondary })
+                                .child(difficulty_label),
+                        ),
                     )
                     .child(
                         div()
@@ -2387,7 +2380,6 @@ impl LauncherView {
             } else {
                 challenge.challenge_name.trim().to_string()
             };
-            let rank = challenge.rank_grade().to_uppercase();
             body = body.child(
                 div()
                     .w(px(398.))
@@ -2409,26 +2401,26 @@ impl LauncherView {
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(t.text)
                                     .child(challenge_name),
-                            )
-                            .when(!rank.is_empty(), |row| {
-                                row.child(
-                                    div()
-                                        .font_family(SERIF)
-                                        .text_size(px(22.))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(t.gold)
-                                        .child(rank),
-                                )
-                            }),
+                            ),
                     )
                     .child(
                         div()
-                            .font_family(NUM)
-                            .text_size(px(44.))
-                            .font_weight(FontWeight::BOLD)
-                            .line_height(px(48.))
-                            .text_color(t.error)
-                            .child(challenge.score.to_string()),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .font_family(NUM)
+                                    .text_size(px(44.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .line_height(px(48.))
+                                    .text_color(t.error)
+                                    .child(challenge.score.to_string()),
+                            )
+                            .when_some(slash_rank_icon(&challenge.rank, 46.), |row, icon| {
+                                row.child(icon)
+                            }),
                     )
                     .children(challenge.half_list.iter().enumerate().map(|(index, half)| {
                         div()
@@ -2517,11 +2509,22 @@ impl LauncherView {
                             )
                             .child(
                                 div()
-                                    .font_family(NUM)
-                                    .text_size(px(21.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(t.text)
-                                    .child(challenge.score.to_string()),
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .font_family(NUM)
+                                            .text_size(px(21.))
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(t.text)
+                                            .child(challenge.score.to_string()),
+                                    )
+                                    .when_some(
+                                        slash_rank_icon(&challenge.rank, 24.),
+                                        |row, icon| row.child(icon),
+                                    ),
                             )
                     })),
             );
@@ -2703,7 +2706,6 @@ impl LauncherView {
                         let buff_path = icon_path(
                             &crate::ui_assets::buff_icon_filename(buff_name).unwrap_or_default(),
                         );
-                        let score_icon = icon_path(crate::ui_assets::matrix_score_icon(team.score));
                         let team_roles_gold = role_index
                             .map(|index| {
                                 index.team_limited_gold(
@@ -2750,14 +2752,6 @@ impl LauncherView {
                                     .items_center()
                                     .justify_end()
                                     .gap(px(5.))
-                                    .when_some(score_icon, |row, path| {
-                                        row.child(
-                                            img(path)
-                                                .w(px(28.))
-                                                .h(px(28.))
-                                                .object_fit(ObjectFit::Contain),
-                                        )
-                                    })
                                     .child(
                                         div()
                                             .font_family(NUM)

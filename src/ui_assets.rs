@@ -288,13 +288,12 @@ pub fn matrix_rank_icon(rank: i64) -> Option<&'static str> {
     }
 }
 
-pub fn matrix_score_icon(score: i64) -> &'static str {
-    if score >= 20_000 {
-        "score_sss.png"
-    } else if score >= 10_000 {
-        "score_ss.png"
-    } else {
-        "score_s.png"
+pub fn slash_score_icon(rank: &str) -> Option<&'static str> {
+    match rank.trim().to_lowercase().as_str() {
+        "s" => Some("score_s.png"),
+        "ss" => Some("score_ss.png"),
+        "sss" => Some("score_sss.png"),
+        _ => None,
     }
 }
 
@@ -1231,15 +1230,16 @@ mod tests {
     }
 
     #[test]
-    fn matrix_badge_names_follow_rank_and_score() {
+    fn badge_names_follow_rank_and_grade() {
         assert_eq!(matrix_rank_icon(6), Some("rank-6.png"));
         assert_eq!(matrix_rank_icon(4), Some("rank-4.png"));
         assert_eq!(matrix_rank_icon(3), Some("rank-3.png"));
         assert_eq!(matrix_rank_icon(5), None);
-        assert_eq!(matrix_score_icon(20_000), "score_sss.png");
-        assert_eq!(matrix_score_icon(19_999), "score_ss.png");
-        assert_eq!(matrix_score_icon(10_000), "score_ss.png");
-        assert_eq!(matrix_score_icon(9_999), "score_s.png");
+        assert_eq!(slash_score_icon("S"), Some("score_s.png"));
+        assert_eq!(slash_score_icon(" ss "), Some("score_ss.png"));
+        assert_eq!(slash_score_icon("SSS"), Some("score_sss.png"));
+        assert_eq!(slash_score_icon(""), None);
+        assert_eq!(slash_score_icon("A"), None);
     }
 
     #[test]
