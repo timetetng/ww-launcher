@@ -213,10 +213,14 @@ mod asset_tests {
 
     #[test]
     fn prefers_installed_assets_next_to_prefix() {
+        let label = std::thread::current()
+            .name()
+            .unwrap_or("test")
+            .replace("::", "_");
         let dir = std::env::temp_dir().join(format!(
             "ww-launcher-assets-{}-{}",
             std::process::id(),
-            std::thread::current().name().unwrap_or("test")
+            label
         ));
         let exe = dir.join("usr/bin/ww-launcher");
         let installed = dir.join("usr/share/ww-launcher/assets");
