@@ -39,7 +39,7 @@ pub(crate) fn execute_kurobbs(
         KurobbsCmd::Status => execute_status(&path),
         KurobbsCmd::Daily { role } => execute_daily(&path, role, io),
         KurobbsCmd::Sync { role } => execute_sync(&path, role, io),
-        KurobbsCmd::Icons { prune } => execute_icons(&path, prune),
+        KurobbsCmd::Icons { prune, all } => execute_icons(&path, prune, all),
         KurobbsCmd::SignIn => execute_signin(&path, io),
     }
 }
@@ -437,7 +437,7 @@ fn execute_sync(
     Ok(Value::Object(value))
 }
 
-fn execute_icons(path: &std::path::Path, prune: bool) -> Result<Value, CliError> {
+fn execute_icons(path: &std::path::Path, prune: bool, all: bool) -> Result<Value, CliError> {
     let cache = crate::ui_assets::cache_dir();
     let manifest = crate::ui_assets::manifest_path(&cache);
     if prune {
@@ -450,6 +450,29 @@ fn execute_icons(path: &std::path::Path, prune: bool) -> Result<Value, CliError>
             "manifest": manifest.display().to_string(),
             "pruned": outcome.removed,
             "kept": outcome.kept,
+        }));
+    }
+    if all {
+        let role_id = match load_config(path) {
+            Ok(Some(config)) => {
+                let role_id = config.role_id.trim().to_string();
+                (!role_id.is_empty()).then_some(role_id)
+            }
+            _ => None,
+        };
+        let outcome = crate::ui_assets::ensure_all_icons_for_role(role_id.as_deref());
+        if let Some(error) = outcome.manifest_error {
+            return Err(CliError::runtime(error));
+        }
+        return Ok(json!({
+            "full": true,
+            "role_id": role_id,
+            "cache_dir": cache.display().to_string(),
+            "manifest": manifest.display().to_string(),
+            "downloaded": outcome.ready,
+            "skipped": outcome.skipped,
+            "failed": outcome.failed,
+            "missing": outcome.missing,
         }));
     }
     let config = load_config(path)

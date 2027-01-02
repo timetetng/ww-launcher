@@ -664,6 +664,7 @@ impl LauncherView {
             StatsTab::Matrix => self.render_matrix(t),
             StatsTab::Hours => self.render_hours(t),
         };
+        let icons_busy = self.stats_icons_busy || self.icons_full_busy;
         div()
             .w_full()
             .min_h(px(520.))
@@ -676,6 +677,22 @@ impl LauncherView {
             .child(header)
             .child(tabs)
             .child(div().pt(px(16.)).child(body))
+            .when(icons_busy, |el| {
+                el.child(
+                    div()
+                        .mt(px(16.))
+                        .pt(px(10.))
+                        .border_t_1()
+                        .border_color(t.border_soft)
+                        .child(crate::components::icon_progress_bar(
+                            t,
+                            self.icons_progress.unwrap_or_default(),
+                            self.wave_phase,
+                            self.wave_motion_allowed(),
+                            true,
+                        )),
+                )
+            })
     }
 
     fn role_display_name(&self) -> String {
@@ -1392,6 +1409,53 @@ impl LauncherView {
         } else {
             energy.name.as_str()
         };
+        let signed = view.signed_today || data.has_sign_in;
+        let pass_level = data
+            .battle_pass_data
+            .iter()
+            .find(|item| item.total <= 0 || item.name.contains("等级"));
+        let pass_exp = data
+            .battle_pass_data
+            .iter()
+            .find(|item| item.total > 0 && item.name.contains("经验"))
+            .or_else(|| data.battle_pass_data.iter().find(|item| item.total > 0));
+        let pass_hint = pass_exp.map(|exp| {
+            let name = if exp.name.trim().is_empty() {
+                "本周经验"
+            } else {
+                exp.name.as_str()
+            };
+            format!("{name} {} / {}", exp.cur, exp.total)
+        });
+        let side_stats = div()
+            .mt(px(18.))
+            .flex()
+            .flex_row()
+            .gap(px(10.))
+            .child(stamina_side_card(
+                t,
+                crate::ui_assets::DAILY_SIGN_ICON,
+                "签到",
+                if signed { "已完成" } else { "未完成" },
+                if signed { t.gold } else { t.text_secondary },
+                Some(if signed {
+                    "今日已签到"
+                } else {
+                    "今日未签到"
+                }),
+                false,
+            ))
+            .child(stamina_side_card(
+                t,
+                crate::ui_assets::DAILY_PODCAST_ICON,
+                "先约电台",
+                &pass_level
+                    .map(|pass| format!("{} 级", pass.cur))
+                    .unwrap_or_else(|| "—".into()),
+                t.text,
+                pass_hint.as_deref(),
+                true,
+            ));
         let lead = div()
             .w(px(412.))
             .flex_none()
@@ -1483,7 +1547,8 @@ impl LauncherView {
                     .text_color(t.text_muted)
                     .child(refill_text)
                     .child("每 6 分钟恢复 1 点，溢出不再累积"),
-            );
+            )
+            .child(side_stats);
 
         let rows = div()
             .flex_1()
@@ -1536,11 +1601,6 @@ impl LauncherView {
         else {
             return div().child(self.empty_state(t, false, "深塔快照里没有难度数据。"));
         };
-        let active_name = if difficulty.difficulty_name.trim().is_empty() {
-            format!("难度 {}", difficulty.difficulty)
-        } else {
-            difficulty.difficulty_name.clone()
-        };
         let total_stars: i64 = difficulty
             .tower_area_list
             .iter()
@@ -1559,56 +1619,12 @@ impl LauncherView {
             .gap(px(16.))
             .child(
                 div()
-                    .flex()
-                    .flex_row()
-                    .items_baseline()
-                    .gap(px(14.))
-                    .child(
-                        div()
-                            .font_family(SERIF)
-                            .text_size(px(38.))
-                            .font_weight(FontWeight::BOLD)
-                            .line_height(px(42.))
-                            .text_color(t.text)
-                            .child("逆境深塔"),
-                    )
-                    .child(
-                        div()
-                            .id("stats-abyss-difficulty")
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(5.))
-                            .pb(px(2.))
-                            .border_b_1()
-                            .border_color(if self.stats_abyss_open {
-                                t.accent
-                            } else {
-                                t.border_soft
-                            })
-                            .cursor_pointer()
-                            .hover(move |style| style.border_color(t.accent))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.stats_abyss_open = !this.stats_abyss_open;
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .text_color(if self.stats_abyss_open {
-                                        t.accent_hover
-                                    } else {
-                                        t.text_secondary
-                                    })
-                                    .child(active_name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(9.))
-                                    .text_color(t.text_muted)
-                                    .child(if self.stats_abyss_open { "▴" } else { "▾" }),
-                            ),
-                    ),
+                    .font_family(SERIF)
+                    .text_size(px(38.))
+                    .font_weight(FontWeight::BOLD)
+                    .line_height(px(42.))
+                    .text_color(t.text)
+                    .child("逆境深塔"),
             )
             .child(
                 div()
@@ -1633,71 +1649,93 @@ impl LauncherView {
                             .child(format!("/ {max_stars} 星")),
                     ),
             );
-        let mut content = div().flex().flex_col().child(title);
-        if self.stats_abyss_open {
-            content = content.child(
-                div()
-                    .mt(px(10.))
-                    .w(px(190.))
-                    .flex()
-                    .flex_col()
-                    .bg(t.panel)
-                    .border_1()
-                    .border_color(t.border)
-                    .children(difficulties.iter().enumerate().map(|(index, item)| {
-                        let active = item.difficulty == difficulty.difficulty;
-                        let is_last = index + 1 == difficulties.len();
-                        let name = if item.difficulty_name.trim().is_empty() {
-                            format!("难度 {}", item.difficulty)
-                        } else {
-                            item.difficulty_name.trim().to_string()
-                        };
-                        let click_name = name.clone();
-                        div()
-                            .id(("stats-abyss-option", item.difficulty as usize))
-                            .px(px(12.))
-                            .py(px(8.))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .bg(if active {
-                                t.selected
-                            } else {
-                                Hsla::from(rgba(0x00000000))
-                            })
-                            .when(!is_last, |row| row.border_b_1().border_color(t.border_soft))
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(t.selected))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.stats_abyss_difficulty = click_name.clone();
-                                this.stats_abyss_open = false;
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .font_family(SERIF)
-                                    .text_size(px(13.))
-                                    .text_color(if active {
-                                        t.accent_hover
-                                    } else {
-                                        t.text_secondary
-                                    })
-                                    .child(name),
-                            )
-                            .when(active, |row| {
-                                row.child(div().size(px(5.)).rounded_full().bg(t.accent))
-                            })
-                    })),
-            );
-        }
+        let difficulty_cards =
+            div()
+                .mt(px(16.))
+                .flex()
+                .flex_row()
+                .gap(px(12.))
+                .children(difficulties.iter().map(|item| {
+                    let active = item.difficulty == difficulty.difficulty;
+                    let name = if item.difficulty_name.trim().is_empty() {
+                        format!("难度 {}", item.difficulty)
+                    } else {
+                        item.difficulty_name.trim().to_string()
+                    };
+                    let click_name = item.difficulty_name.trim().to_string();
+                    let stars: i64 = item.tower_area_list.iter().map(|area| area.star).sum();
+                    let card_max: i64 = item.tower_area_list.iter().map(|area| area.max_star).sum();
+                    div()
+                        .id(("stats-abyss-card", item.difficulty as usize))
+                        .flex_1()
+                        .min_w(px(0.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(5.))
+                        .px(px(16.))
+                        .py(px(12.))
+                        .bg(if active { t.selected } else { t.panel })
+                        .border_1()
+                        .border_color(if active { t.accent } else { t.border_soft })
+                        .cursor_pointer()
+                        .hover(move |style| style.border_color(t.accent))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.stats_abyss_difficulty = click_name.clone();
+                            this.stats_abyss_open = false;
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_baseline()
+                                .justify_between()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .font_family(SERIF)
+                                        .text_size(px(17.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(if active { t.accent_hover } else { t.text })
+                                        .child(name),
+                                )
+                                .when(active, |row| {
+                                    row.child(
+                                        div().text_size(px(9.5)).text_color(t.accent).child("当前"),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_baseline()
+                                .gap(px(3.))
+                                .child(
+                                    div()
+                                        .font_family(NUM)
+                                        .text_size(px(18.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(if active { t.gold } else { t.text_muted })
+                                        .child(stars.to_string()),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(NUM)
+                                        .text_size(px(11.5))
+                                        .text_color(t.text_muted)
+                                        .child(format!("/ {card_max} 星")),
+                                ),
+                        )
+                }));
+        let content = div().flex().flex_col().child(title).child(difficulty_cards);
         let role_index = view.role_index.as_ref();
         let body = div()
             .flex()
             .flex_row()
             .items_start()
             .gap(px(18.))
-            .pt(px(12.))
+            .pt(px(18.))
             .children(difficulty.tower_area_list.iter().map(|area| {
                 let mut column = div().flex_1().min_w(px(0.)).flex().flex_col().child(
                     div()
@@ -1741,19 +1779,27 @@ impl LauncherView {
                                 .child(div().text_size(px(12.)).text_color(t.gold).child("▲")),
                         ),
                 );
-                for floor in area.floor_list.as_ref().map(Vec::as_slice).unwrap_or(&[]) {
+                for (floor_index, floor) in area
+                    .floor_list
+                    .as_ref()
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[])
+                    .iter()
+                    .enumerate()
+                {
                     let empty = floor.star <= 0;
                     let bg = icon_path(
                         &crate::ui_assets::floor_icon_filename(&floor.pic_url).unwrap_or_default(),
                     );
                     let mut row = div()
                         .relative()
-                        .h(px(40.))
-                        .px(px(10.))
+                        .h(px(64.))
+                        .when(floor_index > 0, |row| row.mt(px(6.)))
+                        .px(px(12.))
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(px(10.))
                         .border_b_1()
                         .border_color(t.border_soft)
                         .overflow_hidden();
@@ -2856,64 +2902,6 @@ fn stamina_rows(t: Palette, data: &DailyData) -> Vec<gpui_kit::Div> {
         Some(format!("/{}", data.liveness_data.total)),
         None,
     ));
-    let sign_text = if !data.sign_in_txt.trim().is_empty() {
-        data.sign_in_txt.clone()
-    } else if data.has_sign_in {
-        "已完成".into()
-    } else {
-        "未签到".into()
-    };
-    rows.push(stamina_row(
-        t,
-        None,
-        "签到",
-        None,
-        sign_text,
-        None,
-        Some("txt"),
-    ));
-    let pass_level = data
-        .battle_pass_data
-        .iter()
-        .find(|item| item.total <= 0 || item.name.contains("等级"));
-    let pass_exp = data
-        .battle_pass_data
-        .iter()
-        .find(|item| item.total > 0 && item.name.contains("经验"))
-        .or_else(|| data.battle_pass_data.iter().find(|item| item.total > 0));
-    if let Some(pass) = pass_level {
-        let hint = pass_exp.map(|exp| {
-            let name = if exp.name.trim().is_empty() {
-                "本周经验"
-            } else {
-                exp.name.as_str()
-            };
-            format!("{name} {} / {}", exp.cur, exp.total)
-        });
-        rows.push(stamina_row(
-            t,
-            None,
-            if pass.name.trim().is_empty() {
-                "电台等级"
-            } else {
-                pass.name.as_str()
-            },
-            hint.as_deref(),
-            format!("{}", pass.cur),
-            Some("级".into()),
-            None,
-        ));
-    } else if let Some(exp) = pass_exp {
-        rows.push(stamina_row(
-            t,
-            None,
-            &exp.name,
-            None,
-            format!("{}", exp.cur),
-            Some(format!("/{}", exp.total)),
-            None,
-        ));
-    }
     if let Some(weekly) = &data.weekly_data {
         rows.push(stamina_row(
             t,
@@ -2988,6 +2976,74 @@ fn stamina_rows(t: Palette, data: &DailyData) -> Vec<gpui_kit::Div> {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn stamina_side_card(
+    t: Palette,
+    icon_filename: &str,
+    label: &str,
+    value: &str,
+    value_color: Hsla,
+    hint: Option<&str>,
+    numeric: bool,
+) -> gpui_kit::Div {
+    let icon = icon_path(icon_filename);
+    let has_icon = icon.is_some();
+    div()
+        .flex_1()
+        .min_w(px(0.))
+        .flex()
+        .flex_col()
+        .gap(px(5.))
+        .px(px(12.))
+        .py(px(11.))
+        .bg(t.panel)
+        .border_1()
+        .border_color(t.border_soft)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.))
+                .when_some(icon, |row, path| {
+                    row.child(
+                        img(path)
+                            .w(px(24.))
+                            .h(px(24.))
+                            .flex_none()
+                            .object_fit(ObjectFit::Contain),
+                    )
+                })
+                .when(!has_icon, |row| {
+                    row.child(div().size(px(24.)).flex_none().bg(t.panel_strong))
+                })
+                .child(
+                    div()
+                        .font_family(SERIF)
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(t.text_secondary)
+                        .child(label.to_string()),
+                ),
+        )
+        .child(
+            div()
+                .font_family(if numeric { NUM } else { SERIF })
+                .text_size(px(22.))
+                .font_weight(FontWeight::BOLD)
+                .line_height(px(26.))
+                .text_color(value_color)
+                .child(value.to_string()),
+        )
+        .when_some(hint, |card, hint| {
+            card.child(
+                div()
+                    .text_size(px(10.5))
+                    .text_color(t.text_muted)
+                    .child(hint.to_string()),
+            )
+        })
+}
+
 fn stamina_row(
     t: Palette,
     image_url: Option<&str>,

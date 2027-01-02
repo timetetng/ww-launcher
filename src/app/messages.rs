@@ -128,10 +128,13 @@ impl LauncherView {
                 self.stats_busy = false;
                 let requests = crate::home::icon_requests_for_snapshot(&snapshot);
                 self.stats = Some(snapshot);
-                if !self.stats_icons_busy && !requests.is_empty() {
+                if !self.stats_icons_busy && !self.icons_full_busy && !requests.is_empty() {
                     let pending =
                         crate::ui_assets::ensure_icons_for_ui(requests, self.ui_tx.clone());
                     self.stats_icons_busy = !pending.is_empty();
+                    if self.stats_icons_busy {
+                        self.icons_progress = None;
+                    }
                 }
                 cx.notify();
             }
@@ -149,8 +152,16 @@ impl LauncherView {
                 }
                 self.refresh_stats(cx);
             }
+            UiMessage::IconsProgress { done, total } => {
+                self.icons_progress = Some(crate::ui_assets::IconProgress { done, total });
+                cx.notify();
+            }
             UiMessage::IconsSynced(outcome) => {
+                let was_full = self.icons_full_busy;
                 self.stats_icons_busy = false;
+                self.icons_full_busy = false;
+                self.icons_progress = None;
+                self.icons_summary = Some(crate::ui_assets::icon_cache_summary());
                 if !outcome.ready.is_empty() {
                     self.push_log(
                         "assets",
@@ -164,6 +175,15 @@ impl LauncherView {
                         "warning",
                         format!("图标下载失败：{}", outcome.failed.join("、")),
                     );
+                }
+                if was_full {
+                    let message = describe_icons_outcome(&outcome);
+                    if outcome.manifest_error.is_some() || !outcome.failed.is_empty() {
+                        self.notify_error(message.clone());
+                    } else {
+                        self.notify_ok("图标资源校验完成");
+                    }
+                    self.icons_result = Some(message);
                 }
                 cx.notify();
             }
@@ -802,5 +822,29 @@ impl LauncherView {
                 self.push_log("ww-manager", "warning", format!("协议警告：{message}"));
             }
         }
+    }
+}
+
+fn describe_icons_outcome(outcome: &crate::ui_assets::IconSyncOutcome) -> String {
+    if let Some(error) = &outcome.manifest_error {
+        return format!("校验失败：{error}");
+    }
+    let mut parts = Vec::new();
+    if !outcome.ready.is_empty() {
+        parts.push(format!("新增 {}", outcome.ready.len()));
+    }
+    if outcome.skipped > 0 {
+        parts.push(format!("已是最新 {}", outcome.skipped));
+    }
+    if !outcome.failed.is_empty() {
+        parts.push(format!("失败 {}", outcome.failed.len()));
+    }
+    if !outcome.missing.is_empty() {
+        parts.push(format!("缺失 {}", outcome.missing.len()));
+    }
+    if parts.is_empty() {
+        "图标缓存已是最新".into()
+    } else {
+        parts.join(" · ")
     }
 }

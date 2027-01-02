@@ -242,6 +242,10 @@ pub enum UiMessage {
     OnboardingDirPicked(Result<Option<PathBuf>, String>),
     Stats(StatsSnapshot),
     KurobbsSync(Result<(), String>),
+    IconsProgress {
+        done: usize,
+        total: usize,
+    },
     IconsSynced(crate::ui_assets::IconSyncOutcome),
     KurobbsSignIn {
         manual: bool,
@@ -301,6 +305,10 @@ pub struct LauncherView {
     pub stats_abyss_difficulty: String,
     pub stats_abyss_open: bool,
     pub stats_icons_busy: bool,
+    pub icons_full_busy: bool,
+    pub icons_progress: Option<crate::ui_assets::IconProgress>,
+    pub icons_summary: Option<crate::ui_assets::IconCacheSummary>,
+    pub icons_result: Option<String>,
     pub stats_busy: bool,
     pub stats_sync_busy: bool,
     pub stats_sign_in_busy: bool,

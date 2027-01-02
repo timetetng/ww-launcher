@@ -249,6 +249,110 @@ impl LauncherView {
                             .child("恢复默认只重置启动器外观与启动参数，不会清除游戏目录与已下载文件。"),
                     ),
             )
+            .child(self.render_icons_settings(t, cx))
+    }
+
+    fn render_icons_settings(&self, t: Palette, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let busy = self.icons_full_busy || self.stats_icons_busy;
+        let summary_text = match self.icons_summary {
+            Some(summary) => {
+                let mut text =
+                    format!("已缓存 {} 个 · 缺失 {} 个", summary.cached, summary.missing);
+                if summary.failed > 0 {
+                    text.push_str(&format!(" · 失败 {}", summary.failed));
+                }
+                text
+            }
+            None => "尚未统计缓存状态".to_string(),
+        };
+        card(t)
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(section_title(
+                t,
+                "图标资源",
+                "角色、武器、信物、层背景、每日图标与抽卡图标缓存",
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.))
+                            .child(
+                                div()
+                                    .font_family(crate::app::data_font())
+                                    .text_size(px(12.5))
+                                    .text_color(t.text_secondary)
+                                    .child(summary_text),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(t.text_muted)
+                                    .child("下载走本机网络，离线时保留已有缓存。"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(small_button(
+                                "icons-refresh-summary",
+                                "刷新状态",
+                                ButtonKind::Outline,
+                                t,
+                                false,
+                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.refresh_icons_summary(cx);
+                                }),
+                            ))
+                            .child(small_button(
+                                "icons-sync",
+                                if busy {
+                                    "正在校验并补齐…"
+                                } else {
+                                    "校验并补齐"
+                                },
+                                ButtonKind::Filled,
+                                t,
+                                busy,
+                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.start_icons_sync(cx);
+                                }),
+                            )),
+                    ),
+            )
+            .when(busy, |panel| {
+                panel.child(soft_card(t).px(px(14.)).py(px(11.)).child(
+                    crate::components::icon_progress_bar(
+                        t,
+                        self.icons_progress.unwrap_or_default(),
+                        self.wave_phase,
+                        self.wave_motion_allowed(),
+                        true,
+                    ),
+                ))
+            })
+            .when_some(self.icons_result.clone(), |panel, result| {
+                panel.child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(t.text_secondary)
+                        .child(result),
+                )
+            })
     }
 
     pub(crate) fn render_ww_config(&self, t: Palette, cx: &mut Context<Self>) -> impl IntoElement {

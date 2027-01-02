@@ -7,6 +7,7 @@ use gpui_kit::{
 use crate::app::{ProgressStyle, ProgressView};
 use crate::icons::{AppIcon, icon};
 use crate::theme::Palette;
+use crate::ui_assets::IconProgress;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ButtonKind {
@@ -451,6 +452,75 @@ pub fn progress_metrics(progress: &ProgressView) -> String {
         ));
     }
     parts.join(" · ")
+}
+
+pub fn icon_progress_bar(
+    t: Palette,
+    progress: IconProgress,
+    phase: f32,
+    animate: bool,
+    compact: bool,
+) -> gpui_kit::Div {
+    let determinate = progress.total > 0;
+    let view = ProgressView {
+        kind: None,
+        label: "图标缓存".into(),
+        completed: progress.done as f64,
+        total: determinate.then_some(progress.total as f64),
+        speed: None,
+        seq: 0,
+        file: None,
+        action: None,
+        downloading: Some(true),
+    };
+    let meta = if determinate {
+        format!(
+            "{}/{} · {:.0}%",
+            progress.done,
+            progress.total,
+            progress.done as f64 / progress.total as f64 * 100.0
+        )
+    } else {
+        "准备中".to_string()
+    };
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(t.text_muted)
+                        .child(if determinate {
+                            "正在缓存图标资源"
+                        } else {
+                            "正在准备图标清单"
+                        }),
+                )
+                .child(
+                    div()
+                        .font_family(crate::app::data_font())
+                        .text_size(px(10.5))
+                        .text_color(t.accent)
+                        .child(meta),
+                ),
+        )
+        .child(progress_meter(
+            t,
+            Some(&view),
+            phase,
+            ProgressStyle::MaterialLine,
+            animate,
+            compact,
+        ))
 }
 
 fn material_wave_bar(

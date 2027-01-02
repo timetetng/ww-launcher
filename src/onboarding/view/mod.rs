@@ -153,6 +153,7 @@ fn inline_warning(t: Palette, text: impl Into<String>) -> impl IntoElement {
 
 mod step_backend;
 mod step_game_dir;
+mod step_icons;
 mod step_runtime;
 mod step_wallpaper;
 
@@ -173,12 +174,14 @@ impl LauncherView {
             0 => "初始化启动台 · 后端 ww-manager",
             1 => "初始化启动台 · 游戏目录",
             2 => "安装引导",
-            _ => "初始化启动台 · 壁纸与主题",
+            3 => "初始化启动台 · 壁纸与主题",
+            _ => "初始化启动台 · 图标资源",
         };
         let subtitle = match step {
             2 => "逐步完成 Linux 运行环境检查与安装。所有内容都装在本机，不会改动游戏存档。",
+            4 => "预下载角色、武器、信物、层背景与每日图标。可选，也可以稍后在设置中补齐。",
             _ => {
-                "按步骤准备 ww-manager 后端、游戏目录、Linux 运行环境和壁纸主题。所有内容都装在本机，不会改动游戏存档。"
+                "按步骤准备 ww-manager 后端、游戏目录、Linux 运行环境、壁纸主题与图标缓存。所有内容都装在本机，不会改动游戏存档。"
             }
         };
 
@@ -186,7 +189,8 @@ impl LauncherView {
             0 => self.render_onboarding_backend(t, cx),
             1 => self.render_onboarding_game_dir(t, cx),
             2 => self.render_onboarding_runtime(t, cx),
-            _ => self.render_onboarding_wallpaper(t, cx),
+            3 => self.render_onboarding_wallpaper(t, cx),
+            _ => self.render_onboarding_icons(t, cx),
         };
 
         let footnote = match step {
@@ -205,7 +209,8 @@ impl LauncherView {
                     "可以现在安装，也可以稍后在安装页中安装。"
                 }
             }
-            _ => "选择壁纸后进入启动台。",
+            3 => "选择壁纸后进入图标资源步骤。",
+            _ => "图标预下载可以跳过，稍后在设置中补齐。",
         };
 
         let can_next = match step {
@@ -215,7 +220,7 @@ impl LauncherView {
             _ => true,
         };
         let next_label = match step {
-            0 | 1 => "下一步",
+            0 | 1 | 3 => "下一步",
             2 => {
                 let ready = self
                     .setup
@@ -292,7 +297,8 @@ impl LauncherView {
                         step == 2,
                         step > 2 || (step > 1 && state.branch == Some(OnboardingBranch::New)),
                     ))
-                    .child(step_chip(t, 3, "壁纸与主题", step == 3, false)),
+                    .child(step_chip(t, 3, "壁纸与主题", step == 3, step > 3))
+                    .child(step_chip(t, 4, "图标资源", step == 4, false)),
             )
             .child(hline(t))
             .child(

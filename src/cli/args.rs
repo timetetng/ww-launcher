@@ -192,13 +192,18 @@ pub(crate) fn parse_kurobbs(tokens: &[String]) -> Result<KurobbsCmd, CliError> {
         }
         "icons" => {
             let mut prune = false;
+            let mut all = false;
             for token in rest {
                 match token.as_str() {
                     "--prune" => prune = true,
+                    "--all" => all = true,
                     other => return Err(unexpected(other)),
                 }
             }
-            Ok(KurobbsCmd::Icons { prune })
+            if prune && all {
+                return Err(CliError::usage("--all 与 --prune 不能同时使用"));
+            }
+            Ok(KurobbsCmd::Icons { prune, all })
         }
         "signin" => {
             if let Some(extra) = rest.first() {

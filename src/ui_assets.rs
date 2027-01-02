@@ -1,17 +1,20 @@
 #![allow(dead_code)]
 //! 战绩页面图片资源缓存：角色头像、海墟信物、深塔层背景与每日组件图标。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Sender;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use ww_launcher::gacha::cache::GachaCache;
 use ww_launcher::kurobbs::battle::{MatrixReport, RoleData, SlashReport, TowerReport};
 use ww_launcher::kurobbs::config::{
-    load_data_snapshot, load_snapshot, snapshot_file, snapshot_path, unix_now,
+    config_path, load_config, load_data_snapshot, load_snapshot, snapshot_file, snapshot_path,
+    unix_now,
 };
 use ww_launcher::kurobbs::model::DailyData;
 
@@ -20,9 +23,14 @@ use crate::app::UiMessage;
 const ROLE_FALLBACK_HOSTS: [&str; 3] =
     ["ww1.loping151.top", "ww2.loping151.top", "ww3.loping151.cn"];
 const ROLE_AVATAR_PATH: &str = "/XutheringWavesUID/resource/avatar";
+const XWUID_WEAPON_PATH: &str = "/XutheringWavesUID/resource/weapon";
+const XWUID_MAP_PATH: &str = "/XutheringWavesUID/resource/map/id2name.json";
 const ICON_MANIFEST_VERSION: u32 = 1;
+const ICON_DOWNLOAD_WORKERS: usize = 8;
 const ICON_MANIFEST_FILE: &str = "manifest.json";
-const BUILTIN_ICONS: [(&str, &[u8]); 6] = [
+pub const DAILY_SIGN_ICON: &str = "daily-sign.png";
+pub const DAILY_PODCAST_ICON: &str = "daily-podcast.png";
+const BUILTIN_ICONS: [(&str, &[u8]); 8] = [
     ("rank-3.png", include_bytes!("../assets/matrix/rank-3.png")),
     ("rank-4.png", include_bytes!("../assets/matrix/rank-4.png")),
     ("rank-6.png", include_bytes!("../assets/matrix/rank-6.png")),
@@ -37,6 +45,14 @@ const BUILTIN_ICONS: [(&str, &[u8]); 6] = [
     (
         "score_sss.png",
         include_bytes!("../assets/matrix/score_sss.png"),
+    ),
+    (
+        DAILY_SIGN_ICON,
+        include_bytes!("../assets/daily/daily-sign.png"),
+    ),
+    (
+        DAILY_PODCAST_ICON,
+        include_bytes!("../assets/daily/daily-podcast.png"),
     ),
 ];
 pub const ICON_REFRESH_SECS: i64 = 30 * 24 * 60 * 60;
@@ -75,6 +91,18 @@ struct IconFailure {
     failed_at: i64,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IconProgress {
+    pub done: usize,
+    pub total: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct XwuidIconIds {
+    pub roles: Vec<i64>,
+    pub weapons: Vec<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IconRequest {
     pub filename: String,
@@ -88,6 +116,13 @@ pub struct IconSyncOutcome {
     pub failed: Vec<String>,
     pub skipped: usize,
     pub manifest_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IconCacheSummary {
+    pub cached: usize,
+    pub missing: usize,
+    pub failed: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -283,6 +318,78 @@ pub fn role_fallback_urls(role_id: i64) -> Vec<String> {
         .iter()
         .map(|host| format!("https://{host}{ROLE_AVATAR_PATH}/role_head_{role_id}.png"))
         .collect()
+}
+
+pub fn weapon_icon_filename(weapon_id: u64) -> String {
+    format!("weapon_{weapon_id}.png")
+}
+
+pub fn weapon_icon_path(weapon_id: u64) -> PathBuf {
+    cache_dir().join(weapon_icon_filename(weapon_id))
+}
+
+pub fn weapon_fallback_urls(weapon_id: u64) -> Vec<String> {
+    ROLE_FALLBACK_HOSTS
+        .iter()
+        .map(|host| format!("https://{host}{XWUID_WEAPON_PATH}/weapon_{weapon_id}.png"))
+        .collect()
+}
+
+fn xwuid_map_urls() -> Vec<String> {
+    ROLE_FALLBACK_HOSTS
+        .iter()
+        .map(|host| format!("https://{host}{XWUID_MAP_PATH}"))
+        .collect()
+}
+
+fn is_role_resource_id(id: u64) -> bool {
+    (1000..=1999).contains(&id)
+}
+
+fn is_weapon_resource_id(id: u64) -> bool {
+    (21_000_000..22_000_000).contains(&id)
+}
+
+pub fn parse_xwuid_icon_ids(json: &str) -> Option<XwuidIconIds> {
+    let map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(json).ok()?;
+    let mut roles = Vec::new();
+    let mut weapons = Vec::new();
+    for key in map.keys() {
+        let Ok(id) = key.parse::<u64>() else {
+            continue;
+        };
+        if is_role_resource_id(id) {
+            roles.push(id as i64);
+        } else if is_weapon_resource_id(id) {
+            weapons.push(id);
+        }
+    }
+    roles.sort_unstable();
+    roles.dedup();
+    weapons.sort_unstable();
+    weapons.dedup();
+    Some(XwuidIconIds { roles, weapons })
+}
+
+fn fetch_xwuid_id2name_with<F>(fetch: &F) -> Option<String>
+where
+    F: Fn(&str) -> Result<Vec<u8>, String>,
+{
+    for url in xwuid_map_urls() {
+        let Ok(bytes) = fetch(&url) else {
+            continue;
+        };
+        let Ok(text) = String::from_utf8(bytes) else {
+            continue;
+        };
+        let Some(ids) = parse_xwuid_icon_ids(&text) else {
+            continue;
+        };
+        if !ids.roles.is_empty() || !ids.weapons.is_empty() {
+            return Some(text);
+        }
+    }
+    None
 }
 
 fn url_basename(url: &str) -> Option<String> {
@@ -575,6 +682,116 @@ pub fn collect_account_icon_requests(role_id: &str) -> Vec<IconRequest> {
     collect_icon_requests(&sources)
 }
 
+pub fn collect_gacha_icon_requests_from(cache: &GachaCache) -> Vec<IconRequest> {
+    let mut requests: BTreeMap<String, IconRequest> = BTreeMap::new();
+    for record in cache.data.values().flatten() {
+        let id = record.resource_id;
+        if is_role_resource_id(id) {
+            let role_id = id as i64;
+            let filename = role_icon_filename(role_id);
+            if !requests.contains_key(&filename) {
+                insert_request(
+                    &mut requests,
+                    Some(IconRequest {
+                        filename,
+                        urls: role_fallback_urls(role_id),
+                    }),
+                );
+            }
+        } else if is_weapon_resource_id(id) {
+            let filename = weapon_icon_filename(id);
+            if !requests.contains_key(&filename) {
+                insert_request(
+                    &mut requests,
+                    Some(IconRequest {
+                        filename,
+                        urls: weapon_fallback_urls(id),
+                    }),
+                );
+            }
+        }
+    }
+    requests.into_values().collect()
+}
+
+fn collect_gacha_icon_requests() -> Vec<IconRequest> {
+    let path = crate::runtime::data_home()
+        .join("ww-launcher")
+        .join("gacha")
+        .join("gacha_logs.json.gz");
+    match ww_launcher::gacha::cache::load_cache(&path) {
+        Ok(cache) => collect_gacha_icon_requests_from(&cache),
+        Err(_) => Vec::new(),
+    }
+}
+
+fn collect_local_icon_requests(role_id: Option<&str>) -> Vec<IconRequest> {
+    let mut requests = Vec::new();
+    if let Some(role_id) = role_id {
+        requests.extend(collect_account_icon_requests(role_id));
+    }
+    requests.extend(collect_gacha_icon_requests());
+    requests
+}
+
+fn build_full_icon_requests(
+    map_json: Option<&str>,
+    base: Vec<IconRequest>,
+    cached_entries: &BTreeMap<String, IconManifestEntry>,
+) -> Vec<IconRequest> {
+    let mut requests: BTreeMap<String, IconRequest> = BTreeMap::new();
+    for request in base {
+        insert_request(&mut requests, Some(request));
+    }
+    if let Some(ids) = map_json.and_then(parse_xwuid_icon_ids) {
+        for role_id in ids.roles {
+            let filename = role_icon_filename(role_id);
+            if !requests.contains_key(&filename) {
+                insert_request(
+                    &mut requests,
+                    Some(IconRequest {
+                        filename,
+                        urls: role_fallback_urls(role_id),
+                    }),
+                );
+            }
+        }
+        for weapon_id in ids.weapons {
+            let filename = weapon_icon_filename(weapon_id);
+            if !requests.contains_key(&filename) {
+                insert_request(
+                    &mut requests,
+                    Some(IconRequest {
+                        filename,
+                        urls: weapon_fallback_urls(weapon_id),
+                    }),
+                );
+            }
+        }
+    }
+    for (filename, entry) in cached_entries {
+        let url = entry.url.trim();
+        if url.is_empty() || requests.contains_key(filename) {
+            continue;
+        }
+        insert_request(
+            &mut requests,
+            Some(IconRequest {
+                filename: filename.clone(),
+                urls: vec![url.to_string()],
+            }),
+        );
+    }
+    requests.into_values().collect()
+}
+
+fn selected_role_id_from_settings(settings_path: &Path) -> Option<String> {
+    let config = load_config(&config_path(settings_path)).ok().flatten()?;
+    config
+        .selected_account()
+        .map(|account| account.role_id.to_string())
+}
+
 pub fn missing_icon_requests(cache_dir: &Path, requests: &[IconRequest]) -> Vec<IconRequest> {
     requests
         .iter()
@@ -600,14 +817,36 @@ fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
     Ok(bytes.to_vec())
 }
 
-fn sync_icons_with<F>(
+fn download_request_with<F>(request: &IconRequest, fetch: &F) -> Option<Vec<u8>>
+where
+    F: Fn(&str) -> Result<Vec<u8>, String> + Sync,
+{
+    if !is_safe_cache_filename(&request.filename) || request_primary_url(request).is_none() {
+        return None;
+    }
+    for url in &request.urls {
+        let url = url.trim();
+        if url.is_empty() {
+            continue;
+        }
+        match fetch(url) {
+            Ok(bytes) if !bytes.is_empty() => return Some(bytes),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn sync_icons_with_progress<F, P>(
     cache_dir: &Path,
     requests: &[IconRequest],
     now: i64,
-    mut fetch: F,
+    fetch: F,
+    mut on_progress: P,
 ) -> IconSyncOutcome
 where
-    F: FnMut(&str) -> Result<Vec<u8>, String>,
+    F: Fn(&str) -> Result<Vec<u8>, String> + Sync,
+    P: FnMut(IconProgress),
 {
     let mut outcome = IconSyncOutcome::default();
     if requests.is_empty() {
@@ -626,79 +865,107 @@ where
         return outcome;
     }
     let mut manifest = load_icon_manifest(cache_dir);
+    let mut pending = Vec::new();
     for request in requests {
         if !needs_icon_update(cache_dir, request, &manifest, now) {
             outcome.skipped += 1;
-            continue;
+        } else {
+            pending.push(request);
         }
-        let Some(primary_url) = request_primary_url(request).map(str::to_string) else {
-            outcome.failed.push(request.filename.clone());
-            continue;
-        };
-        if !is_safe_cache_filename(&request.filename) {
-            manifest.failures.insert(
-                request.filename.clone(),
-                IconFailure {
-                    url: primary_url,
-                    failed_at: now,
-                },
-            );
-            outcome.failed.push(request.filename.clone());
-            continue;
-        }
-        let mut downloaded = None;
-        for url in &request.urls {
-            let url = url.trim();
-            if url.is_empty() {
-                continue;
+    }
+    if !pending.is_empty() {
+        let total = pending.len();
+        on_progress(IconProgress { done: 0, total });
+        let (tx, rx) = mpsc::channel();
+        let next = AtomicUsize::new(0);
+        thread::scope(|scope| {
+            let workers = total.min(ICON_DOWNLOAD_WORKERS).max(1);
+            for _ in 0..workers {
+                let tx = tx.clone();
+                let pending = &pending;
+                let next = &next;
+                let fetch = &fetch;
+                scope.spawn(move || {
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        if index >= pending.len() {
+                            break;
+                        }
+                        let request = pending[index];
+                        let downloaded = download_request_with(request, fetch);
+                        if tx.send((index, downloaded)).is_err() {
+                            break;
+                        }
+                    }
+                });
             }
-            match fetch(url) {
-                Ok(bytes) if !bytes.is_empty() => {
-                    downloaded = Some(bytes);
-                    break;
+            drop(tx);
+            let mut done = 0;
+            for (index, downloaded) in rx {
+                let request = pending[index];
+                let filename = request.filename.clone();
+                let Some(primary_url) = request_primary_url(request).map(str::to_string) else {
+                    outcome.failed.push(filename);
+                    done += 1;
+                    on_progress(IconProgress { done, total });
+                    continue;
+                };
+                if !is_safe_cache_filename(&filename) {
+                    manifest.failures.insert(
+                        filename.clone(),
+                        IconFailure {
+                            url: primary_url,
+                            failed_at: now,
+                        },
+                    );
+                    outcome.failed.push(filename);
+                    done += 1;
+                    on_progress(IconProgress { done, total });
+                    continue;
                 }
-                _ => {}
-            }
-        }
-        let target = cache_dir.join(&request.filename);
-        let part = cache_dir.join(format!("{}.part", request.filename));
-        let saved = if let Some(bytes) = downloaded {
-            let size = bytes.len() as u64;
-            match fs::write(&part, &bytes).and_then(|_| fs::rename(&part, &target)) {
-                Ok(()) => Some(size),
-                Err(_) => {
+                let target = cache_dir.join(&filename);
+                let part = cache_dir.join(format!("{filename}.part"));
+                let saved = if let Some(bytes) = downloaded {
+                    let size = bytes.len() as u64;
+                    match fs::write(&part, &bytes).and_then(|_| fs::rename(&part, &target)) {
+                        Ok(()) => Some(size),
+                        Err(_) => {
+                            let _ = fs::remove_file(&part);
+                            None
+                        }
+                    }
+                } else {
                     let _ = fs::remove_file(&part);
                     None
+                };
+                match saved {
+                    Some(size) => {
+                        manifest.entries.insert(
+                            filename.clone(),
+                            IconManifestEntry {
+                                url: primary_url,
+                                size,
+                                fetched_at: now,
+                            },
+                        );
+                        manifest.failures.remove(&filename);
+                        outcome.ready.push(filename);
+                    }
+                    None => {
+                        manifest.failures.insert(
+                            filename.clone(),
+                            IconFailure {
+                                url: primary_url,
+                                failed_at: now,
+                            },
+                        );
+                        outcome.failed.push(filename);
+                    }
                 }
+                done += 1;
+                on_progress(IconProgress { done, total });
             }
-        } else {
-            None
-        };
-        match saved {
-            Some(size) => {
-                manifest.entries.insert(
-                    request.filename.clone(),
-                    IconManifestEntry {
-                        url: primary_url,
-                        size,
-                        fetched_at: now,
-                    },
-                );
-                manifest.failures.remove(&request.filename);
-                outcome.ready.push(request.filename.clone());
-            }
-            None => {
-                let _ = fs::remove_file(&part);
-                manifest.failures.insert(
-                    request.filename.clone(),
-                    IconFailure {
-                        url: primary_url,
-                        failed_at: now,
-                    },
-                );
-                outcome.failed.push(request.filename.clone());
-            }
-        }
+        });
     }
     if let Err(error) = save_icon_manifest(cache_dir, &manifest) {
         outcome.manifest_error = Some(error);
@@ -709,6 +976,18 @@ where
         }
     }
     outcome
+}
+
+fn sync_icons_with<F>(
+    cache_dir: &Path,
+    requests: &[IconRequest],
+    now: i64,
+    fetch: F,
+) -> IconSyncOutcome
+where
+    F: Fn(&str) -> Result<Vec<u8>, String> + Sync,
+{
+    sync_icons_with_progress(cache_dir, requests, now, fetch, |_| {})
 }
 
 pub fn sync_icons_now(requests: &[IconRequest]) -> IconSyncOutcome {
@@ -746,16 +1025,23 @@ pub fn prune_icons_now() -> IconPruneOutcome {
     prune_icons_at(&cache_dir(), unix_now())
 }
 
-/// 检查需要更新的图标并在线程里下载；返回待更新的文件名列表，完成后回调 outcome。
-pub fn ensure_icons<F>(requests: Vec<IconRequest>, on_done: F) -> Vec<String>
+/// 检查需要更新的图标并并发下载；返回待更新的文件名列表，下载时回调进度，完成后回调 outcome。
+pub fn ensure_icons<P, F>(requests: Vec<IconRequest>, on_progress: P, on_done: F) -> Vec<String>
 where
+    P: FnMut(IconProgress) + Send + 'static,
     F: FnOnce(IconSyncOutcome) + Send + 'static,
 {
-    ensure_icons_in(&cache_dir(), requests, on_done)
+    ensure_icons_in(&cache_dir(), requests, on_progress, on_done)
 }
 
-pub fn ensure_icons_in<F>(cache_dir: &Path, requests: Vec<IconRequest>, on_done: F) -> Vec<String>
+pub fn ensure_icons_in<P, F>(
+    cache_dir: &Path,
+    requests: Vec<IconRequest>,
+    on_progress: P,
+    on_done: F,
+) -> Vec<String>
 where
+    P: FnMut(IconProgress) + Send + 'static,
     F: FnOnce(IconSyncOutcome) + Send + 'static,
 {
     let now = unix_now();
@@ -770,15 +1056,136 @@ where
     }
     let dir = cache_dir.to_path_buf();
     thread::spawn(move || {
-        let outcome = sync_icons_with(&dir, &pending, now, fetch_bytes);
+        let outcome = sync_icons_with_progress(&dir, &pending, now, fetch_bytes, on_progress);
         on_done(outcome);
     });
     pending_names
 }
 
-/// 供界面调用的钩子：下载完成后发送 UiMessage::IconsSynced。
+/// 供界面调用的钩子：下载过程中发送 UiMessage::IconsProgress，完成后发送 UiMessage::IconsSynced。
 pub fn ensure_icons_for_ui(requests: Vec<IconRequest>, tx: Sender<UiMessage>) -> Vec<String> {
-    ensure_icons(requests, move |outcome| {
+    let progress_tx = tx.clone();
+    ensure_icons(
+        requests,
+        move |progress| {
+            let _ = progress_tx.send(UiMessage::IconsProgress {
+                done: progress.done,
+                total: progress.total,
+            });
+        },
+        move |outcome| {
+            let _ = tx.send(UiMessage::IconsSynced(outcome));
+        },
+    )
+}
+
+/// 校验全部图标（角色、武器、当前快照、抽卡记录与缓存清单），下载缺失或失效项。
+pub fn ensure_all_icons() -> IconSyncOutcome {
+    ensure_all_icons_with_progress(|_| {})
+}
+
+/// 与 ensure_all_icons 相同，并在整备清单与逐个下载阶段回调进度。
+pub fn ensure_all_icons_with_progress<P>(on_progress: P) -> IconSyncOutcome
+where
+    P: FnMut(IconProgress),
+{
+    let settings = crate::model::settings_path();
+    let role_id = selected_role_id_from_settings(&settings);
+    ensure_all_icons_for_role_with_progress(role_id.as_deref(), on_progress)
+}
+
+pub fn ensure_all_icons_for_role(role_id: Option<&str>) -> IconSyncOutcome {
+    ensure_all_icons_for_role_with_progress(role_id, |_| {})
+}
+
+pub fn ensure_all_icons_for_role_with_progress<P>(
+    role_id: Option<&str>,
+    on_progress: P,
+) -> IconSyncOutcome
+where
+    P: FnMut(IconProgress),
+{
+    let base = collect_local_icon_requests(role_id);
+    ensure_all_icons_in_with(&cache_dir(), base, unix_now(), fetch_bytes, on_progress)
+}
+
+fn ensure_all_icons_in_with<F, P>(
+    cache_dir: &Path,
+    base: Vec<IconRequest>,
+    now: i64,
+    fetch: F,
+    mut on_progress: P,
+) -> IconSyncOutcome
+where
+    F: Fn(&str) -> Result<Vec<u8>, String> + Sync,
+    P: FnMut(IconProgress),
+{
+    on_progress(IconProgress { done: 0, total: 0 });
+    let _ = materialize_builtin_icons_in(cache_dir);
+    let map_json = fetch_xwuid_id2name_with(&fetch);
+    let cached_entries = load_icon_manifest(cache_dir).entries;
+    let requests = build_full_icon_requests(map_json.as_deref(), base, &cached_entries);
+    sync_icons_with_progress(cache_dir, &requests, now, fetch, on_progress)
+}
+
+/// 统计本地已知图标的缓存与缺失数量，不发起网络请求。
+pub fn icon_cache_summary() -> IconCacheSummary {
+    let settings = crate::model::settings_path();
+    let role_id = selected_role_id_from_settings(&settings);
+    let requests = collect_local_icon_requests(role_id.as_deref());
+    icon_cache_summary_in(&cache_dir(), &requests)
+}
+
+fn icon_cache_summary_in(cache_dir: &Path, local_requests: &[IconRequest]) -> IconCacheSummary {
+    let manifest = load_icon_manifest(cache_dir);
+    let mut expected: BTreeSet<String> = BUILTIN_ICONS
+        .iter()
+        .map(|(filename, _)| (*filename).to_string())
+        .collect();
+    for request in local_requests {
+        expected.insert(request.filename.clone());
+    }
+    for key in manifest.entries.keys() {
+        expected.insert(key.clone());
+    }
+    for key in manifest.failures.keys() {
+        expected.insert(key.clone());
+    }
+    let mut cached = 0usize;
+    let mut missing = 0usize;
+    for filename in &expected {
+        if !is_safe_cache_filename(filename) {
+            missing += 1;
+            continue;
+        }
+        let present = match manifest.entries.get(filename) {
+            Some(entry) => cache_file_matches(cache_dir, filename, entry),
+            None => fs::metadata(cache_dir.join(filename))
+                .is_ok_and(|meta| meta.is_file() && meta.len() > 0),
+        };
+        if present {
+            cached += 1;
+        } else {
+            missing += 1;
+        }
+    }
+    IconCacheSummary {
+        cached,
+        missing,
+        failed: manifest.failures.len(),
+    }
+}
+
+/// 供设置页或首次引导调用：在线程里执行全量检查，进度与结果通过 UiMessage 回传。
+pub fn ensure_all_icons_for_ui(tx: Sender<UiMessage>) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let progress_tx = tx.clone();
+        let outcome = ensure_all_icons_with_progress(move |progress| {
+            let _ = progress_tx.send(UiMessage::IconsProgress {
+                done: progress.done,
+                total: progress.total,
+            });
+        });
         let _ = tx.send(UiMessage::IconsSynced(outcome));
     })
 }
@@ -786,7 +1193,6 @@ pub fn ensure_icons_for_ui(requests: Vec<IconRequest>, tx: Sender<UiMessage>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
     use std::collections::BTreeSet;
 
     fn icon_request(filename: &str, url: &str) -> IconRequest {
@@ -817,6 +1223,15 @@ mod tests {
         assert_eq!(matrix_score_icon(19_999), "score_ss.png");
         assert_eq!(matrix_score_icon(10_000), "score_ss.png");
         assert_eq!(matrix_score_icon(9_999), "score_s.png");
+    }
+
+    #[test]
+    fn daily_stamina_icons_are_materialized() {
+        let dir = temp_dir("daily-stamina");
+        materialize_builtin_icons_in(&dir).unwrap();
+        assert!(dir.join(DAILY_SIGN_ICON).is_file());
+        assert!(dir.join(DAILY_PODCAST_ICON).is_file());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -972,12 +1387,12 @@ mod tests {
         assert!(!manifest.entries.contains_key("buff_1.png"));
         assert_eq!(manifest.failures["buff_1.png"].failed_at, now);
 
-        let retries = Cell::new(0);
+        let retries = AtomicUsize::new(0);
         let second = sync_icons_with(&dir, &requests, now + 60, |_| {
-            retries.set(retries.get() + 1);
+            retries.fetch_add(1, Ordering::Relaxed);
             Err("unexpected".into())
         });
-        assert_eq!(retries.get(), 0);
+        assert_eq!(retries.load(Ordering::Relaxed), 0);
         assert!(second.ready.is_empty());
         assert_eq!(second.skipped, 2);
         let _ = fs::remove_dir_all(&dir);
@@ -988,13 +1403,13 @@ mod tests {
         let dir = temp_dir("manifest-ttl");
         let now = 1_700_000_000;
         let requests = vec![icon_request("role_1.png", "https://example.com/a")];
-        let calls = Cell::new(0);
+        let calls = AtomicUsize::new(0);
         let first = sync_icons_with(&dir, &requests, now, |_| {
-            calls.set(calls.get() + 1);
+            calls.fetch_add(1, Ordering::Relaxed);
             Ok(b"one".to_vec())
         });
         assert_eq!(first.ready, vec!["role_1.png"]);
-        assert_eq!(calls.get(), 1);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
         let manifest = load_icon_manifest(&dir);
         assert_eq!(manifest.version, ICON_MANIFEST_VERSION);
         assert_eq!(manifest.entries["role_1.png"].url, "https://example.com/a");
@@ -1002,21 +1417,21 @@ mod tests {
         assert_eq!(manifest.entries["role_1.png"].fetched_at, now);
 
         let hit = sync_icons_with(&dir, &requests, now + ICON_REFRESH_SECS - 1, |_| {
-            calls.set(calls.get() + 1);
+            calls.fetch_add(1, Ordering::Relaxed);
             Ok(b"two".to_vec())
         });
         assert!(hit.ready.is_empty());
         assert!(hit.failed.is_empty());
         assert_eq!(hit.skipped, 1);
-        assert_eq!(calls.get(), 1);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert_eq!(fs::read(dir.join("role_1.png")).unwrap(), b"one");
 
         let refreshed = sync_icons_with(&dir, &requests, now + ICON_REFRESH_SECS, |_| {
-            calls.set(calls.get() + 1);
+            calls.fetch_add(1, Ordering::Relaxed);
             Ok(b"two".to_vec())
         });
         assert_eq!(refreshed.ready, vec!["role_1.png"]);
-        assert_eq!(calls.get(), 2);
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
         assert_eq!(fs::read(dir.join("role_1.png")).unwrap(), b"two");
         let manifest = load_icon_manifest(&dir);
         assert_eq!(
@@ -1057,19 +1472,19 @@ mod tests {
         let dir = temp_dir("manifest-missing");
         let now = 1_700_000_000;
         let requests = vec![icon_request("floor_1.png", "https://example.com/floor.png")];
-        let calls = Cell::new(0);
+        let calls = AtomicUsize::new(0);
         sync_icons_with(&dir, &requests, now, |_| {
-            calls.set(calls.get() + 1);
+            calls.fetch_add(1, Ordering::Relaxed);
             Ok(b"floor".to_vec())
         });
-        assert_eq!(calls.get(), 1);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
         fs::remove_file(dir.join("floor_1.png")).unwrap();
         let outcome = sync_icons_with(&dir, &requests, now + 1, |_| {
-            calls.set(calls.get() + 1);
+            calls.fetch_add(1, Ordering::Relaxed);
             Ok(b"again".to_vec())
         });
         assert_eq!(outcome.ready, vec!["floor_1.png"]);
-        assert_eq!(calls.get(), 2);
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
         assert_eq!(fs::read(dir.join("floor_1.png")).unwrap(), b"again");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1079,14 +1494,14 @@ mod tests {
         let dir = temp_dir("manifest-backoff");
         let now = 1_700_000_000;
         let requests = vec![icon_request("role_2.png", "https://example.com/role.png")];
-        let calls = Cell::new(0);
+        let calls = AtomicUsize::new(0);
         let first = sync_icons_with(&dir, &requests, now, |_| {
-            calls.set(calls.get() + 1);
+            calls.fetch_add(1, Ordering::Relaxed);
             Err("404".into())
         });
         assert_eq!(first.failed, vec!["role_2.png"]);
         assert_eq!(first.missing, vec!["role_2.png"]);
-        assert_eq!(calls.get(), 1);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
         let manifest = load_icon_manifest(&dir);
         let failure = &manifest.failures["role_2.png"];
         assert_eq!(failure.url, "https://example.com/role.png");
@@ -1094,20 +1509,20 @@ mod tests {
 
         let backed_off =
             sync_icons_with(&dir, &requests, now + ICON_RETRY_BACKOFF_SECS - 1, |_| {
-                calls.set(calls.get() + 1);
+                calls.fetch_add(1, Ordering::Relaxed);
                 Ok(b"ok".to_vec())
             });
-        assert_eq!(calls.get(), 1);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert_eq!(backed_off.skipped, 1);
         assert!(backed_off.failed.is_empty());
         assert_eq!(backed_off.missing, vec!["role_2.png"]);
         assert!(!dir.join("role_2.png").exists());
 
         let retried = sync_icons_with(&dir, &requests, now + ICON_RETRY_BACKOFF_SECS, |_| {
-            calls.set(calls.get() + 1);
+            calls.fetch_add(1, Ordering::Relaxed);
             Ok(b"ok".to_vec())
         });
-        assert_eq!(calls.get(), 2);
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
         assert_eq!(retried.ready, vec!["role_2.png"]);
         assert_eq!(fs::read(dir.join("role_2.png")).unwrap(), b"ok");
         let manifest = load_icon_manifest(&dir);
@@ -1181,5 +1596,276 @@ mod tests {
         assert_eq!(missing.len(), 1);
         assert_eq!(missing[0].filename, "role_1205.png");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn progress_reports_initial_and_each_completion() {
+        let dir = temp_dir("progress");
+        let now = 1_700_000_000;
+        let requests = vec![
+            icon_request("buff_1.png", "https://example.com/1"),
+            icon_request("buff_2.png", "https://example.com/2"),
+            icon_request("buff_3.png", "https://example.com/3"),
+        ];
+        let mut updates = Vec::new();
+        let outcome = sync_icons_with_progress(
+            &dir,
+            &requests,
+            now,
+            |_| Ok(b"png".to_vec()),
+            |progress| updates.push(progress),
+        );
+        assert_eq!(outcome.ready.len(), 3);
+        assert_eq!(updates[0], IconProgress { done: 0, total: 3 });
+        assert_eq!(updates.len(), 4);
+        assert!(updates.iter().all(|progress| progress.total == 3));
+        let mut done: Vec<usize> = updates.iter().map(|progress| progress.done).collect();
+        assert_eq!(done.remove(0), 0);
+        done.sort_unstable();
+        assert_eq!(done, vec![1, 2, 3]);
+        assert_eq!(updates.last(), Some(&IconProgress { done: 3, total: 3 }));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn downloads_run_concurrently() {
+        let dir = temp_dir("concurrent");
+        let now = 1_700_000_000;
+        let requests = (0..8)
+            .map(|index| {
+                icon_request(
+                    &format!("buff_{index}.png"),
+                    &format!("https://example.com/{index}"),
+                )
+            })
+            .collect::<Vec<_>>();
+        let active = std::sync::Arc::new(AtomicUsize::new(0));
+        let max_active = std::sync::Arc::new(AtomicUsize::new(0));
+        let active_fetch = active.clone();
+        let max_fetch = max_active.clone();
+        let outcome = sync_icons_with(&dir, &requests, now, move |_| {
+            let current = active_fetch.fetch_add(1, Ordering::SeqCst) + 1;
+            max_fetch.fetch_max(current, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(20));
+            active_fetch.fetch_sub(1, Ordering::SeqCst);
+            Ok(b"png".to_vec())
+        });
+        assert_eq!(outcome.ready.len(), 8);
+        assert!(max_active.load(Ordering::SeqCst) >= 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn xwuid_map_parses_roles_and_weapons() {
+        let map =
+            r#"{"2":"贝币","1102":"散华","1610":"秧秧·玄翎","21020107":"沉冥","391080007":"怪物"}"#;
+        let ids = parse_xwuid_icon_ids(map).unwrap();
+        assert_eq!(ids.roles, vec![1102, 1610]);
+        assert_eq!(ids.weapons, vec![21020107]);
+        assert!(parse_xwuid_icon_ids("not json").is_none());
+        assert_eq!(weapon_icon_filename(21020107), "weapon_21020107.png");
+        assert_eq!(weapon_fallback_urls(21020107).len(), 3);
+        assert!(
+            weapon_fallback_urls(21020107)[0]
+                .ends_with("/XutheringWavesUID/resource/weapon/weapon_21020107.png")
+        );
+    }
+
+    #[test]
+    fn full_inventory_keeps_snapshot_payload_url_and_adds_cached_entries() {
+        let base = vec![IconRequest {
+            filename: "role_1102.png".into(),
+            urls: vec![
+                "https://payload.example/role.png".into(),
+                "https://fallback.example/role.png".into(),
+            ],
+        }];
+        let mut cached = BTreeMap::new();
+        cached.insert(
+            "buff_1.png".into(),
+            IconManifestEntry {
+                url: "https://cached.example/buff.png".into(),
+                size: 10,
+                fetched_at: 1,
+            },
+        );
+        let map = r#"{"1102":"散华","1610":"秧秧","21020107":"沉冥"}"#;
+        let requests = build_full_icon_requests(Some(map), base.clone(), &cached);
+        let role_1102 = requests
+            .iter()
+            .find(|request| request.filename == "role_1102.png")
+            .unwrap();
+        assert_eq!(role_1102.urls[0], "https://payload.example/role.png");
+        let role_1610 = requests
+            .iter()
+            .find(|request| request.filename == "role_1610.png")
+            .unwrap();
+        assert_eq!(role_1610.urls, role_fallback_urls(1610));
+        let weapon = requests
+            .iter()
+            .find(|request| request.filename == "weapon_21020107.png")
+            .unwrap();
+        assert_eq!(weapon.urls, weapon_fallback_urls(21020107));
+        let buff = requests
+            .iter()
+            .find(|request| request.filename == "buff_1.png")
+            .unwrap();
+        assert_eq!(buff.urls, vec!["https://cached.example/buff.png"]);
+
+        let fallback = build_full_icon_requests(None, base, &cached);
+        assert!(
+            fallback
+                .iter()
+                .any(|request| request.filename == "role_1102.png")
+        );
+        assert!(
+            fallback
+                .iter()
+                .any(|request| request.filename == "buff_1.png")
+        );
+        assert!(
+            !fallback
+                .iter()
+                .any(|request| request.filename == "weapon_21020107.png")
+        );
+    }
+
+    #[test]
+    fn full_inventory_downloads_map_roles_weapons_and_snapshot_icons() {
+        let dir = temp_dir("full-map");
+        let now = 1_700_000_000;
+        let base = vec![icon_request("buff_1.png", "https://example.com/buff.png")];
+        let map = r#"{"1102":"散华","1610":"秧秧","21020107":"沉冥"}"#.to_string();
+        let mut updates = Vec::new();
+        let outcome = ensure_all_icons_in_with(
+            &dir,
+            base,
+            now,
+            move |url| {
+                if url.contains("id2name.json") {
+                    Ok(map.as_bytes().to_vec())
+                } else if url.contains("weapon") {
+                    Ok(b"weapon".to_vec())
+                } else if url.contains("role_head") {
+                    Ok(b"role".to_vec())
+                } else if url.contains("buff.png") {
+                    Ok(b"buff".to_vec())
+                } else {
+                    Err("404".into())
+                }
+            },
+            |progress| updates.push(progress),
+        );
+        assert_eq!(outcome.ready.len(), 4);
+        assert!(outcome.failed.is_empty());
+        assert_eq!(outcome.skipped, 0);
+        assert!(dir.join("role_1102.png").is_file());
+        assert!(dir.join("role_1610.png").is_file());
+        assert!(dir.join("weapon_21020107.png").is_file());
+        assert!(dir.join("buff_1.png").is_file());
+        let manifest = load_icon_manifest(&dir);
+        assert_eq!(manifest.entries.len(), 4);
+        assert_eq!(updates[0], IconProgress { done: 0, total: 0 });
+        assert_eq!(updates[1], IconProgress { done: 0, total: 4 });
+        assert_eq!(updates.last(), Some(&IconProgress { done: 4, total: 4 }));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn full_inventory_falls_back_when_map_is_unavailable() {
+        let dir = temp_dir("full-fallback");
+        let now = 1_700_000_000;
+        let base = vec![icon_request(
+            "role_1304.png",
+            "https://example.com/role.png",
+        )];
+        let map_attempts = std::sync::Arc::new(AtomicUsize::new(0));
+        let attempts = map_attempts.clone();
+        let mut updates = Vec::new();
+        let outcome = ensure_all_icons_in_with(
+            &dir,
+            base,
+            now,
+            move |url| {
+                if url.contains("id2name.json") {
+                    attempts.fetch_add(1, Ordering::SeqCst);
+                    Err("timeout".into())
+                } else {
+                    Ok(b"png".to_vec())
+                }
+            },
+            |progress| updates.push(progress),
+        );
+        assert_eq!(map_attempts.load(Ordering::SeqCst), 3);
+        assert_eq!(outcome.ready, vec!["role_1304.png"]);
+        assert_eq!(updates[1], IconProgress { done: 0, total: 1 });
+        assert_eq!(updates.last(), Some(&IconProgress { done: 1, total: 1 }));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cache_summary_counts_present_manifest_and_missing_local_icons() {
+        let dir = temp_dir("summary");
+        let manifest = IconManifest {
+            version: ICON_MANIFEST_VERSION,
+            entries: BTreeMap::from([(
+                "role_1102.png".to_string(),
+                IconManifestEntry {
+                    url: "https://example.com/role.png".into(),
+                    size: 3,
+                    fetched_at: 1_700_000_000,
+                },
+            )]),
+            failures: BTreeMap::from([(
+                "weapon_21020107.png".to_string(),
+                IconFailure {
+                    url: "https://example.com/weapon.png".into(),
+                    failed_at: 1_700_000_000,
+                },
+            )]),
+        };
+        fs::write(dir.join("role_1102.png"), b"png").unwrap();
+        materialize_builtin_icons_in(&dir).unwrap();
+        save_icon_manifest(&dir, &manifest).unwrap();
+        let local = vec![
+            icon_request("role_1102.png", "https://example.com/role.png"),
+            icon_request("buff_1.png", "https://example.com/buff.png"),
+        ];
+        let summary = icon_cache_summary_in(&dir, &local);
+        assert_eq!(summary.cached, 1 + BUILTIN_ICONS.len());
+        assert_eq!(summary.failed, 1);
+        assert_eq!(summary.missing, 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gacha_records_enumerate_fallback_role_and_weapon_icons() {
+        let mut cache = GachaCache::default();
+        let record = |resource_id| ww_launcher::gacha::model::GachaRecord {
+            card_pool_type: String::new(),
+            resource_id,
+            quality_level: 5,
+            resource_type: String::new(),
+            name: String::new(),
+            count: 1,
+            time: String::new(),
+            history_gap_before: false,
+        };
+        cache.data.insert(
+            "角色精准调谐".into(),
+            vec![record(1102), record(21020107), record(999)],
+        );
+        let requests = collect_gacha_icon_requests_from(&cache);
+        assert_eq!(requests.len(), 2);
+        assert!(
+            requests
+                .iter()
+                .any(|request| request.filename == "role_1102.png")
+        );
+        assert!(
+            requests
+                .iter()
+                .any(|request| request.filename == "weapon_21020107.png")
+        );
     }
 }

@@ -160,7 +160,9 @@ cargo test --locked
 
 ### 战绩图标缓存
 
-统计页图标缓存在 `~/.local/share/ww-launcher/cache/icons/`（遵循 `XDG_DATA_HOME`，所有账号共用）。目录下的 `manifest.json` 记录每个图标文件（`role_<id>.png`、`buff_<id>.png`、`floor_<id>.png` 及每日组件/活动图文件名）对应的源 URL、大小、抓取时间与失败记录。每次按当前账号最新快照收集所需图标，只下载缺失、URL 变化、文件大小不符、超过 30 天或失败退避满 24 小时的条目；下载先写 `.part` 再原子替换。`ww-launcher kurobbs sync` 会顺带更新图标，`ww-launcher kurobbs icons [--prune]` 可单独预热或清理过期清单条目及其缓存文件；清理不会删除清单外文件。
+统计页图标缓存在 `~/.local/share/ww-launcher/cache/icons/`（遵循 `XDG_DATA_HOME`，所有账号共用）。目录下的 `manifest.json` 记录每个图标文件（`role_<id>.png`、`weapon_<id>.png`、`buff_<id>.png`、`floor_<id>.png` 及每日组件/活动图文件名）对应的源 URL、大小、抓取时间与失败记录。每次按当前账号最新快照收集所需图标，只下载缺失、URL 变化、文件大小不符、超过 30 天或失败退避满 24 小时的条目；下载先写 `.part` 再原子替换。`ww-launcher kurobbs sync` 会顺带更新图标，`ww-launcher kurobbs icons [--all] [--prune]` 可单独预热、全量校验或清理过期清单条目及其缓存文件；`--all` 优先从 xwuid 镜像的 `resource/map/id2name.json` 枚举角色与武器图标，镜像不可用时退回本地可枚举来源，清理不会删除清单外文件。
+
+UI 接线：统计页调用 `ui_assets::ensure_icons_for_ui(requests, tx)`；设置页与首次引导调用 `ui_assets::ensure_all_icons_for_ui(tx)`（或自行线程调用 `ensure_all_icons_with_progress`）。下载进度以 `UiMessage::IconsProgress { done, total }` 回传，`total == 0` 表示正在整理清单，可显示不定进度；并发下载（最多 8 个）逐个回报，结束时发送 `UiMessage::IconsSynced(outcome)`。
 
 ### 更新检查
 

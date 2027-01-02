@@ -155,6 +155,8 @@ fn rejects_bad_arguments() {
         &["kurobbs", "icons", "extra"],
         &["kurobbs", "icons", "--bad"],
         &["kurobbs", "icons", "--prune", "extra"],
+        &["kurobbs", "icons", "--all", "--prune"],
+        &["kurobbs", "icons", "--all", "extra"],
     ];
     for case in cases {
         let error = parse_args(&args(case)).unwrap_err();
@@ -691,14 +693,30 @@ fn parses_new_commands_options_and_config_path() {
         parse_args(&args(&["kurobbs", "icons"])).unwrap(),
         Parsed::Run(
             test_global(None),
-            Command::Kurobbs(KurobbsCmd::Icons { prune: false })
+            Command::Kurobbs(KurobbsCmd::Icons {
+                prune: false,
+                all: false
+            })
         )
     );
     assert_eq!(
         parse_args(&args(&["kurobbs", "icons", "--prune"])).unwrap(),
         Parsed::Run(
             test_global(None),
-            Command::Kurobbs(KurobbsCmd::Icons { prune: true })
+            Command::Kurobbs(KurobbsCmd::Icons {
+                prune: true,
+                all: false
+            })
+        )
+    );
+    assert_eq!(
+        parse_args(&args(&["kurobbs", "icons", "--all"])).unwrap(),
+        Parsed::Run(
+            test_global(None),
+            Command::Kurobbs(KurobbsCmd::Icons {
+                prune: false,
+                all: true
+            })
         )
     );
     assert_eq!(

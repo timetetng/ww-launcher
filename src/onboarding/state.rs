@@ -246,6 +246,10 @@ impl LauncherView {
                 self.onboarding.step = 3;
             }
             3 => {
+                self.icons_summary = Some(crate::ui_assets::icon_cache_summary());
+                self.onboarding.step = 4;
+            }
+            4 => {
                 self.onboarding_finish(cx);
                 return;
             }
@@ -260,6 +264,7 @@ impl LauncherView {
         }
         self.onboarding.error = None;
         match self.onboarding.step {
+            4 => self.onboarding.step = 3,
             3 => {
                 if self.onboarding.branch == Some(OnboardingBranch::Existing) {
                     self.onboarding.step = 2;

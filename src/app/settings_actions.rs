@@ -41,6 +41,23 @@ impl LauncherView {
         cx.notify();
     }
 
+    pub fn refresh_icons_summary(&mut self, cx: &mut Context<Self>) {
+        self.icons_summary = Some(crate::ui_assets::icon_cache_summary());
+        cx.notify();
+    }
+
+    pub fn start_icons_sync(&mut self, cx: &mut Context<Self>) {
+        if self.icons_full_busy || self.stats_icons_busy {
+            return;
+        }
+        self.icons_full_busy = true;
+        self.icons_result = None;
+        self.icons_progress = Some(crate::ui_assets::IconProgress::default());
+        self.push_log("assets", "info", "开始校验并补齐图标缓存");
+        let _ = crate::ui_assets::ensure_all_icons_for_ui(self.ui_tx.clone());
+        cx.notify();
+    }
+
     pub fn reset_app_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let game_dir = self.settings.game_dir.clone();
         self.settings = AppSettings::default();

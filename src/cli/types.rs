@@ -257,7 +257,7 @@ pub(crate) enum KurobbsCmd {
     Status,
     Daily { role: Option<String> },
     Sync { role: Option<String> },
-    Icons { prune: bool },
+    Icons { prune: bool, all: bool },
     SignIn,
 }
 

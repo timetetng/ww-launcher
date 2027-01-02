@@ -99,7 +99,11 @@ impl LauncherView {
 
     pub fn wave_active(&self) -> bool {
         self.wave_motion_allowed()
-            && (self.progress.is_some() || self.setup_running || self.wallpaper_busy)
+            && (self.progress.is_some()
+                || self.setup_running
+                || self.wallpaper_busy
+                || self.stats_icons_busy
+                || self.icons_full_busy)
     }
 
     pub fn wave_motion_allowed(&self) -> bool {
@@ -273,7 +277,10 @@ impl LauncherView {
             }
             Page::Clean => self.refresh_clean(cx),
             Page::Stats => self.refresh_stats(cx),
-            Page::Settings => self.refresh_config(cx),
+            Page::Settings => {
+                self.refresh_config(cx);
+                self.icons_summary = Some(crate::ui_assets::icon_cache_summary());
+            }
         }
         cx.notify();
     }
@@ -285,6 +292,9 @@ impl LauncherView {
         let previous = self.settings_tab;
         let animate = self.settings.tab_animation && !self.settings.reduce_motion;
         self.settings_tab = tab;
+        if tab == SettingsTab::Maintenance {
+            self.icons_summary = Some(crate::ui_assets::icon_cache_summary());
+        }
         if animate {
             self.previous_settings_tab = Some(previous);
             self.settings_tab_anim_seq += 1;
