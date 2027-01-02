@@ -22,9 +22,11 @@ use super::battle::{
     parse_tower_index,
 };
 use super::config::{
-    DailySnapshot, KurobbsConfig, SignInRecord, config_path, load_config, load_sign_in_record,
-    load_snapshot, save_config, save_sign_in_record, save_snapshot, sign_in_path_in, signed_on,
-    snapshot_path, snapshot_path_in,
+    AUTO_SYNC_INTERVAL_SECS, AUTO_SYNC_THROTTLE_SECS, DailySnapshot, KurobbsConfig, SignInRecord,
+    SyncState, auto_sync_allowed, config_path, load_config, load_sign_in_record, load_snapshot,
+    load_sync_state, save_config, save_sign_in_record, save_snapshot, save_sync_state,
+    sign_in_path_in, signed_on, snapshot_path, snapshot_path_in, sync_due, sync_state_path,
+    sync_state_path_in,
 };
 use super::http::{HttpRequest, Transport, decode_form, encode_form};
 use super::login::{
@@ -290,6 +292,71 @@ fn snapshot_path_and_cache_are_isolated_per_account() {
     assert_eq!(loaded_b.role_id, "100000003");
     assert_eq!(loaded_b.fetched_at, 200);
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sync_state_is_stored_per_account() {
+    let dir = temp_dir("sync-state");
+    let path_a = sync_state_path_in(&dir, "100000002");
+    let path_b = sync_state_path_in(&dir, "100000003");
+    assert!(path_a.ends_with("ww-launcher/kurobbs/100000002/sync_state.json"));
+    assert_ne!(path_a, path_b);
+    assert_eq!(load_sync_state(&path_a).unwrap(), None);
+    save_sync_state(
+        &path_a,
+        &SyncState {
+            last_success_at: 111,
+        },
+    )
+    .unwrap();
+    save_sync_state(
+        &path_b,
+        &SyncState {
+            last_success_at: 222,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        load_sync_state(&path_a).unwrap().unwrap().last_success_at,
+        111
+    );
+    assert_eq!(
+        load_sync_state(&path_b).unwrap().unwrap().last_success_at,
+        222
+    );
+    assert!(
+        sync_state_path("100000002").ends_with("ww-launcher/kurobbs/100000002/sync_state.json")
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn auto_sync_threshold_is_one_hour() {
+    assert!(sync_due(10_000, None));
+    assert!(sync_due(10_000, Some(0)));
+    assert!(!sync_due(
+        10_000,
+        Some(10_000 - AUTO_SYNC_INTERVAL_SECS + 1)
+    ));
+    assert!(sync_due(10_000, Some(10_000 - AUTO_SYNC_INTERVAL_SECS)));
+    assert!(sync_due(10_000, Some(10_001)));
+}
+
+#[test]
+fn auto_sync_skips_when_in_flight_or_within_throttle() {
+    let now = 10_000;
+    let stale = Some(now - AUTO_SYNC_INTERVAL_SECS);
+    let throttle = Duration::from_secs(AUTO_SYNC_THROTTLE_SECS);
+    assert!(!auto_sync_allowed(now, stale, true, None));
+    assert!(!auto_sync_allowed(
+        now,
+        stale,
+        false,
+        Some(throttle - Duration::from_secs(1))
+    ));
+    assert!(auto_sync_allowed(now, stale, false, Some(throttle)));
+    assert!(auto_sync_allowed(now, stale, false, None));
+    assert!(!auto_sync_allowed(now, Some(now), false, None));
 }
 
 #[test]

@@ -284,7 +284,10 @@ pub enum UiMessage {
     OnboardingBackendDone(Result<String, String>),
     OnboardingDirPicked(Result<Option<PathBuf>, String>),
     Stats(StatsSnapshot),
-    KurobbsSync(Result<(), String>),
+    KurobbsSync {
+        manual: bool,
+        result: Result<(), String>,
+    },
     IconsProgress {
         done: usize,
         total: usize,
@@ -377,6 +380,8 @@ pub struct LauncherView {
     pub stats_reload_pending: bool,
     pub stats_sync_busy: bool,
     pub stats_sign_in_busy: bool,
+    pub last_kurobbs_sync_attempt: Option<Instant>,
+    pub pending_kurobbs_auto_sync: bool,
     pub kurobbs_login: KurobbsLoginState,
     pub kurobbs_token_input: Entity<InputState>,
     pub gacha_sync_busy: bool,

@@ -232,6 +232,8 @@ impl LauncherView {
             stats_reload_pending: false,
             stats_sync_busy: false,
             stats_sign_in_busy: false,
+            last_kurobbs_sync_attempt: None,
+            pending_kurobbs_auto_sync: false,
             kurobbs_login: KurobbsLoginState {
                 config: kurobbs_config,
                 config_error: kurobbs_config_error,
@@ -330,6 +332,7 @@ impl LauncherView {
         }
         view.auto_sync_gacha(cx);
         view.auto_sign_in_on_startup(cx);
+        view.auto_sync_kurobbs_on_startup(cx);
         view.refresh_setup(cx);
         view.check_updates(cx);
         view.maybe_open_onboarding(window, cx);
