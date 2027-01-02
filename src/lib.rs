@@ -1,4 +1,5 @@
 pub mod backend;
+pub mod fsutil;
 pub mod gacha;
 pub mod kurobbs;
 pub mod managed;

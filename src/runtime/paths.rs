@@ -1,15 +1,5 @@
 use super::*;
 
-pub fn expand_home(value: &str) -> PathBuf {
-    let value = value.trim();
-    if let Some(rest) = value.strip_prefix("~/")
-        && let Some(home) = env::var_os("HOME")
-    {
-        return PathBuf::from(home).join(rest);
-    }
-    PathBuf::from(value)
-}
-
 pub fn data_home() -> PathBuf {
     env::var_os("XDG_DATA_HOME")
         .filter(|value| !value.is_empty())
@@ -50,18 +40,6 @@ pub fn game_exe(game_dir: &Path) -> PathBuf {
         .join("Binaries")
         .join("Win64")
         .join("Client-Win64-Shipping.exe")
-}
-
-pub(crate) fn emit(log: &mut dyn FnMut(String), line: impl Into<String>) {
-    log(line.into());
-}
-
-pub(crate) fn is_executable(path: &Path) -> bool {
-    path.is_file()
-        && path
-            .metadata()
-            .map(|metadata| metadata.permissions().mode() & 0o111 != 0)
-            .unwrap_or(false)
 }
 
 pub(crate) fn find_in_path(name: &str) -> Option<PathBuf> {

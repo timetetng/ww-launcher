@@ -1,5 +1,7 @@
 use super::*;
 
+use std::os::unix::fs::symlink;
+
 pub(crate) fn base_runtime_env(proton: &Path) -> Vec<(String, String)> {
     let lib = proton.join("files/lib");
     let lib86 = lib.join("x86_64-linux-gnu");
@@ -424,7 +426,7 @@ pub(crate) fn verify_prefix(
     }
 }
 
-pub fn setup_linux(
+pub fn setup_runtime(
     settings: &AppSettings,
     game_dir: &Path,
     options: &SetupOptions,
@@ -500,56 +502,4 @@ pub fn setup_linux(
         proton_dir: Some(proton),
         prefix_dir: prefix,
     })
-}
-
-pub(crate) fn read_game_version_from_state(game_dir: &Path) -> Option<String> {
-    let candidates = [
-        game_dir.join(".ww_manager/state.json"),
-        game_dir.join("wwm_resource_state.json"),
-    ];
-    for path in candidates {
-        let Ok(text) = fs::read_to_string(path) else {
-            continue;
-        };
-        let Ok(value) = serde_json::from_str::<Value>(&text) else {
-            continue;
-        };
-        let version = value
-            .get("game_version")
-            .or_else(|| value.get("gameVersion"))
-            .or_else(|| value.get("version"))
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty());
-        if let Some(version) = version {
-            return Some(version.to_string());
-        }
-    }
-    None
-}
-
-pub(crate) fn read_tier_from_state(game_dir: &Path) -> Option<String> {
-    let candidates = [
-        game_dir.join(".ww_manager/state.json"),
-        game_dir.join("wwm_resource_state.json"),
-    ];
-    for path in candidates {
-        let Ok(text) = fs::read_to_string(path) else {
-            continue;
-        };
-        let Ok(value) = serde_json::from_str::<Value>(&text) else {
-            continue;
-        };
-        let tier = value
-            .get("active_tier")
-            .or_else(|| value.get("default_tier"))
-            .or_else(|| value.get("tier"))
-            .and_then(Value::as_str)
-            .map(|tier| tier.to_ascii_lowercase());
-        if let Some(tier) = tier
-            && matches!(tier.as_str(), "sd" | "hd" | "uhd")
-        {
-            return Some(tier);
-        }
-    }
-    None
 }

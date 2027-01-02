@@ -268,13 +268,12 @@ pub fn save_cache(path: &Path, cache: &GachaCache) -> Result<(), CacheError> {
         .and_then(|ext| ext.to_str())
         .map(|ext| ext.eq_ignore_ascii_case("gz"))
         .unwrap_or(false);
-    let tmp = path.with_extension(if is_gz { "gz.tmp" } else { "json.tmp" });
     if is_gz {
         let bytes = encode_cache_gz(cache)?;
-        std::fs::write(&tmp, bytes).map_err(|error| CacheError::Io(error.to_string()))?;
+        crate::fsutil::write_atomic(path, &bytes).map_err(|error| CacheError::Io(error.to_string()))
     } else {
         let text = encode_cache(cache)?;
-        std::fs::write(&tmp, text).map_err(|error| CacheError::Io(error.to_string()))?;
+        crate::fsutil::write_atomic(path, text.as_bytes())
+            .map_err(|error| CacheError::Io(error.to_string()))
     }
-    std::fs::rename(&tmp, path).map_err(|error| CacheError::Io(error.to_string()))
 }

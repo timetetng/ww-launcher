@@ -12,18 +12,8 @@ use crate::release;
 use crate::runtime;
 use crate::wallpaper;
 
-fn is_executable_file(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    fs::metadata(path)
-        .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
-}
-
 fn executable_in_path(name: &str) -> bool {
-    let Some(paths) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&paths).any(|dir| is_executable_file(&dir.join(name)))
+    runtime::find_in_path(name).is_some()
 }
 
 pub(crate) fn execute_doctor(global: &Global) -> Result<Value, CliError> {
@@ -33,18 +23,27 @@ pub(crate) fn execute_doctor(global: &Global) -> Result<Value, CliError> {
         .get("game_dir")
         .and_then(Value::as_str)
         .map(PathBuf::from);
-    let display = std::env::var_os("WAYLAND_DISPLAY")
-        .filter(|value| !value.is_empty())
-        .or_else(|| std::env::var_os("DISPLAY").filter(|value| !value.is_empty()))
-        .map(|value| value.to_string_lossy().into_owned());
+    let display = if cfg!(windows) {
+        None
+    } else {
+        std::env::var_os("WAYLAND_DISPLAY")
+            .filter(|value| !value.is_empty())
+            .or_else(|| std::env::var_os("DISPLAY").filter(|value| !value.is_empty()))
+            .map(|value| value.to_string_lossy().into_owned())
+    };
+    let session = if cfg!(windows) {
+        None
+    } else {
+        std::env::var("XDG_SESSION_TYPE").ok()
+    };
     data["environment"] = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
         "display": display,
-        "session": std::env::var("XDG_SESSION_TYPE").ok(),
+        "session": session,
     });
-    data["tools"] = json!({
+    let mut tools = json!({
         "curl": executable_in_path("curl"),
         "tar": executable_in_path("tar"),
         "sha512sum": executable_in_path("sha512sum"),
@@ -53,6 +52,10 @@ pub(crate) fn execute_doctor(global: &Global) -> Result<Value, CliError> {
         "python3": executable_in_path("python3"),
         "uv": executable_in_path("uv"),
     });
+    if cfg!(windows) {
+        tools["cmd"] = json!(executable_in_path("cmd.exe"));
+    }
+    data["tools"] = tools;
     data["runtime"] = runtime_json(&runtime::status(&settings, game_dir.as_deref()));
     Ok(data)
 }
@@ -133,12 +136,7 @@ pub(crate) fn execute_paths(
             fs::create_dir_all(path)
                 .map_err(|error| CliError::runtime(format!("无法创建配置目录 {path}：{error}")))?;
         }
-        if let Err(error) = std::process::Command::new("xdg-open")
-            .arg(path)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
+        if let Err(error) = crate::open::open_path(Path::new(path)) {
             return Err(CliError::runtime(format!("无法打开 {path}：{error}")));
         }
         data["opened"] = json!(path);

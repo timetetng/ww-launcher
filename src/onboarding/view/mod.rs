@@ -170,6 +170,11 @@ impl LauncherView {
         let state = &self.onboarding;
         let step = state.step;
         let locked = self.onboarding_locked();
+        let runtime_name = if cfg!(windows) {
+            "Windows 运行环境"
+        } else {
+            "Linux 运行环境"
+        };
         let title = match step {
             0 => "初始化启动台 · 后端 ww-manager",
             1 => "初始化启动台 · 游戏目录",
@@ -178,10 +183,10 @@ impl LauncherView {
             _ => "初始化启动台 · 图标资源",
         };
         let subtitle = match step {
-            2 => "逐步完成 Linux 运行环境检查与安装。所有内容都装在本机，不会改动游戏存档。",
+            2 => "逐步完成运行环境检查。所有内容都装在本机，不会改动游戏存档。",
             4 => "预下载角色、武器、信物、层背景与每日图标。可选，也可以稍后在设置中补齐。",
             _ => {
-                "按步骤准备 ww-manager 后端、游戏目录、Linux 运行环境、壁纸主题与图标缓存。所有内容都装在本机，不会改动游戏存档。"
+                "按步骤准备 ww-manager 后端、游戏目录、运行环境、壁纸主题与图标缓存。所有内容都装在本机，不会改动游戏存档。"
             }
         };
 
@@ -204,9 +209,13 @@ impl LauncherView {
             }
             2 => {
                 if self.setup.as_ref().is_some_and(|setup| setup.prefix_ready) {
-                    "Linux 运行环境已就绪。"
+                    if cfg!(windows) {
+                        "运行环境已就绪。"
+                    } else {
+                        "Linux 运行环境已就绪。"
+                    }
                 } else {
-                    "可以现在安装，也可以稍后在安装页中安装。"
+                    "可以现在检查，也可以稍后在安装页中检查。"
                 }
             }
             3 => "选择壁纸后进入图标资源步骤。",
@@ -222,10 +231,9 @@ impl LauncherView {
         let next_label = match step {
             0 | 1 | 3 => "下一步",
             2 => {
-                let ready = self
-                    .setup
-                    .as_ref()
-                    .is_some_and(|setup| setup.proton_dir.is_some() && setup.prefix_ready);
+                let ready = self.setup.as_ref().is_some_and(|setup| {
+                    (cfg!(windows) || setup.proton_dir.is_some()) && setup.prefix_ready
+                });
                 if ready {
                     "下一步"
                 } else {
@@ -293,7 +301,7 @@ impl LauncherView {
                     .child(step_chip(
                         t,
                         2,
-                        "Linux 运行环境",
+                        runtime_name,
                         step == 2,
                         step > 2 || (step > 1 && state.branch == Some(OnboardingBranch::New)),
                     ))

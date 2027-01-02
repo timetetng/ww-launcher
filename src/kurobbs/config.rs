@@ -2,6 +2,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -153,17 +154,7 @@ pub(crate) fn sign_in_path_in(data_root: &Path, role_id: &str) -> PathBuf {
 }
 
 fn data_home() -> PathBuf {
-    std::env::var_os("XDG_DATA_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join(".local")
-                .join("share")
-        })
+    crate::paths::data_base()
 }
 
 pub fn unix_now() -> i64 {
@@ -209,7 +200,7 @@ pub fn load_config(path: &Path) -> Result<Option<KurobbsConfig>, String> {
     Ok(Some(config))
 }
 
-/// 以 0600 权限写入配置；写入后再次设置权限以覆盖旧文件的宽松权限。
+/// Unix 下以 0600 权限写入配置；写入后再次设置权限以覆盖旧文件的宽松权限。
 pub fn save_config(path: &Path, config: &KurobbsConfig) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
@@ -217,23 +208,26 @@ pub fn save_config(path: &Path, config: &KurobbsConfig) -> Result<(), String> {
     }
     let text = serde_json::to_string_pretty(config)
         .map_err(|error| format!("无法序列化库街区配置：{error}"))?;
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options
         .open(path)
         .map_err(|error| format!("无法写入库街区配置 {}：{error}", path.display()))?;
     file.write_all(text.as_bytes())
         .map_err(|error| format!("无法写入库街区配置 {}：{error}", path.display()))?;
     file.flush()
         .map_err(|error| format!("无法写入库街区配置 {}：{error}", path.display()))?;
-    let mut permissions = fs::metadata(path)
-        .map_err(|error| format!("无法读取库街区配置权限 {}：{error}", path.display()))?
-        .permissions();
-    permissions.set_mode(0o600);
-    fs::set_permissions(path, permissions)
-        .map_err(|error| format!("无法设置库街区配置权限 {}：{error}", path.display()))?;
+    #[cfg(unix)]
+    {
+        let mut permissions = fs::metadata(path)
+            .map_err(|error| format!("无法读取库街区配置权限 {}：{error}", path.display()))?
+            .permissions();
+        permissions.set_mode(0o600);
+        fs::set_permissions(path, permissions)
+            .map_err(|error| format!("无法设置库街区配置权限 {}：{error}", path.display()))?;
+    }
     Ok(())
 }
 
@@ -324,10 +318,7 @@ pub fn save_sign_in_record(path: &Path, record: &SignInRecord) -> Result<(), Str
     }
     let text = serde_json::to_string_pretty(record)
         .map_err(|error| format!("无法序列化签到记录：{error}"))?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, text)
-        .map_err(|error| format!("无法写入签到记录 {}：{error}", tmp.display()))?;
-    fs::rename(&tmp, path)
+    crate::fsutil::write_atomic(path, text.as_bytes())
         .map_err(|error| format!("无法更新签到记录 {}：{error}", path.display()))?;
     Ok(())
 }
@@ -359,10 +350,7 @@ pub fn save_snapshot<T: Serialize>(path: &Path, snapshot: &T) -> Result<(), Stri
     }
     let text = serde_json::to_string_pretty(snapshot)
         .map_err(|error| format!("无法序列化库街区快照：{error}"))?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, text)
-        .map_err(|error| format!("无法写入库街区快照 {}：{error}", tmp.display()))?;
-    fs::rename(&tmp, path)
+    crate::fsutil::write_atomic(path, text.as_bytes())
         .map_err(|error| format!("无法更新库街区快照 {}：{error}", path.display()))?;
     Ok(())
 }

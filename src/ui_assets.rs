@@ -176,12 +176,9 @@ fn save_icon_manifest(cache_dir: &Path, manifest: &IconManifest) -> Result<(), S
     fs::create_dir_all(cache_dir)
         .map_err(|error| format!("无法创建图标缓存目录 {}：{error}", cache_dir.display()))?;
     let path = manifest_path(cache_dir);
-    let part = cache_dir.join(format!("{ICON_MANIFEST_FILE}.part"));
     let text = serde_json::to_string_pretty(manifest)
         .map_err(|error| format!("无法序列化图标清单：{error}"))?;
-    fs::write(&part, text)
-        .map_err(|error| format!("无法写入图标清单 {}：{error}", part.display()))?;
-    fs::rename(&part, &path)
+    crate::fsutil::write_atomic(&path, text.as_bytes())
         .map_err(|error| format!("无法更新图标清单 {}：{error}", path.display()))?;
     Ok(())
 }
@@ -265,18 +262,7 @@ fn pending_icon_requests_at(
 }
 
 pub fn cache_dir() -> PathBuf {
-    let data_home = std::env::var_os("XDG_DATA_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join(".local")
-                .join("share")
-        });
-    data_home.join("ww-launcher").join("cache").join("icons")
+    crate::paths::data_dir().join("cache").join("icons")
 }
 
 pub fn matrix_rank_icon(rank: i64) -> Option<&'static str> {
@@ -308,10 +294,7 @@ fn materialize_builtin_icons_in(cache_dir: &Path) -> Result<(), String> {
         {
             continue;
         }
-        let part = cache_dir.join(format!("{filename}.part"));
-        fs::write(&part, bytes)
-            .map_err(|error| format!("无法写入内置图标 {}：{error}", part.display()))?;
-        fs::rename(&part, &path)
+        crate::fsutil::write_atomic(&path, bytes)
             .map_err(|error| format!("无法更新内置图标 {}：{error}", path.display()))?;
     }
     Ok(())
@@ -731,8 +714,7 @@ pub fn collect_gacha_icon_requests_from(cache: &GachaCache) -> Vec<IconRequest> 
 }
 
 fn collect_gacha_icon_requests() -> Vec<IconRequest> {
-    let path = crate::runtime::data_home()
-        .join("ww-launcher")
+    let path = crate::paths::data_dir()
         .join("gacha")
         .join("gacha_logs.json.gz");
     match ww_launcher::gacha::cache::load_cache(&path) {
@@ -940,18 +922,12 @@ where
                     continue;
                 }
                 let target = cache_dir.join(&filename);
-                let part = cache_dir.join(format!("{filename}.part"));
                 let saved = if let Some(bytes) = downloaded {
                     let size = bytes.len() as u64;
-                    match fs::write(&part, &bytes).and_then(|_| fs::rename(&part, &target)) {
-                        Ok(()) => Some(size),
-                        Err(_) => {
-                            let _ = fs::remove_file(&part);
-                            None
-                        }
-                    }
+                    crate::fsutil::write_atomic(&target, &bytes)
+                        .ok()
+                        .map(|()| size)
                 } else {
-                    let _ = fs::remove_file(&part);
                     None
                 };
                 match saved {

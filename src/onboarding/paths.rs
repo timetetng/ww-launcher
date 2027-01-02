@@ -18,13 +18,27 @@ pub(crate) fn resolved_game_dir(path: &Path) -> Option<PathBuf> {
 }
 
 pub(crate) fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
+    crate::paths::home_dir()
 }
 
 pub(crate) fn ww_manager_config_path(home: &Path) -> PathBuf {
-    home.join(".config").join("ww_manager").join("config.json")
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA").filter(|value| !value.is_empty()) {
+            return PathBuf::from(appdata)
+                .join("ww_manager")
+                .join("config.json");
+        }
+        return home
+            .join("AppData")
+            .join("Roaming")
+            .join("ww_manager")
+            .join("config.json");
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        home.join(".config").join("ww_manager").join("config.json")
+    }
 }
 
 pub(crate) fn parse_ww_manager_default_path(text: &str) -> Option<PathBuf> {

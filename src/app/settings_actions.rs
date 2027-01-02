@@ -7,12 +7,7 @@ impl LauncherView {
             cx.notify();
             return;
         };
-        if let Err(error) = std::process::Command::new("xdg-open")
-            .arg(&path)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
+        if let Err(error) = crate::open::open_path(&path) {
             self.notify_error(format!("无法打开游戏目录：{error}"));
         }
         cx.notify();
@@ -30,12 +25,7 @@ impl LauncherView {
             cx.notify();
             return;
         }
-        if let Err(error) = std::process::Command::new("xdg-open")
-            .arg(parent)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
+        if let Err(error) = crate::open::open_path(parent) {
             self.notify_error(format!("无法打开配置目录：{error}"));
         }
         cx.notify();

@@ -8,13 +8,7 @@ fn kurobbs_config_file() -> PathBuf {
 }
 
 pub(crate) fn open_kurobbs_login_url(url: &str) -> Result<(), String> {
-    std::process::Command::new("xdg-open")
-        .arg(url)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    crate::open::open_url(url)
 }
 
 impl LauncherView {

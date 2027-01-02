@@ -75,7 +75,11 @@ impl LauncherView {
             Some(OnboardingBranch::New) => {
                 section = section.child(paragraph(
                     t,
-                    "选择一个已存在的空目录作为下载目标；进入启动台后再下载游戏。Linux 运行环境会在游戏本体就绪后安装。",
+                    if cfg!(windows) {
+                        "选择一个已存在的空目录作为下载目标；进入启动台后再下载游戏。Windows 会在游戏本体就绪后检查运行环境。"
+                    } else {
+                        "选择一个已存在的空目录作为下载目标；进入启动台后再下载游戏。Linux 运行环境会在游戏本体就绪后安装。"
+                    },
                 ));
             }
         }

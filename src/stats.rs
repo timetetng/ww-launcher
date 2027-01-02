@@ -1,14 +1,16 @@
 //! 本地游戏时长统计：会话记录、异常恢复与按本地时区聚合。
 
 use std::collections::HashSet;
+#[cfg(unix)]
 use std::ffi::c_char;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::fsutil;
+use crate::lock::FileLock;
 use crate::runtime::{collect_game_pids, data_home, game_log_path};
 use serde::{Deserialize, Serialize};
 
@@ -79,48 +81,18 @@ fn ensure_dir() -> Result<(), String> {
     fs::create_dir_all(stats_dir()).map_err(|error| format!("无法创建统计目录：{error}"))
 }
 
-unsafe extern "C" {
-    fn flock(fd: i32, operation: i32) -> i32;
-}
-
-const LOCK_EX: i32 = 2;
-const LOCK_UN: i32 = 8;
-
 fn with_stats_lock<T>(f: impl FnOnce() -> T) -> T {
-    let lock = ensure_dir().ok().and_then(|_| {
-        OpenOptions::new()
-            .create(true)
-            .write(true)
-            .open(stats_dir().join(".lock"))
-            .ok()
-    });
-    if let Some(lock) = &lock {
-        unsafe {
-            flock(lock.as_raw_fd(), LOCK_EX);
-        }
-    }
-    let result = f();
-    if let Some(lock) = &lock {
-        unsafe {
-            flock(lock.as_raw_fd(), LOCK_UN);
-        }
-    }
-    result
+    let _lock = ensure_dir()
+        .ok()
+        .and_then(|_| FileLock::acquire(&stats_dir().join(".lock")));
+    f()
 }
 
 fn write_active(active: &ActiveSession) -> Result<(), String> {
     ensure_dir()?;
     let text = serde_json::to_string(active).map_err(|error| format!("无法序列化会话：{error}"))?;
-    let temp = stats_dir().join(format!(
-        "active.json.tmp.{}.{}",
-        std::process::id(),
-        NEXT_ID.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::write(&temp, text).map_err(|error| format!("无法写入会话状态：{error}"))?;
-    fs::rename(&temp, active_path()).map_err(|error| {
-        let _ = fs::remove_file(&temp);
-        format!("无法更新会话状态：{error}")
-    })
+    fsutil::write_atomic(&active_path(), text.as_bytes())
+        .map_err(|error| format!("无法更新会话状态：{error}"))
 }
 
 pub fn load_active() -> Option<ActiveSession> {
@@ -363,6 +335,7 @@ impl TimeZone for FixedOffset {
     }
 }
 
+#[cfg(unix)]
 #[repr(C)]
 struct Tm {
     tm_sec: i32,
@@ -378,11 +351,13 @@ struct Tm {
     tm_zone: *const c_char,
 }
 
+#[cfg(unix)]
 unsafe extern "C" {
     fn localtime_r(timep: *const i64, result: *mut Tm) -> *mut Tm;
     fn mktime(tm: *mut Tm) -> i64;
 }
 
+#[cfg(unix)]
 fn empty_tm() -> Tm {
     Tm {
         tm_sec: 0,
@@ -399,12 +374,14 @@ fn empty_tm() -> Tm {
     }
 }
 
+#[cfg(unix)]
 fn local_tm(epoch: i64) -> Option<Tm> {
     let mut tm = empty_tm();
     let result = unsafe { localtime_r(&epoch, &mut tm) };
     if result.is_null() { None } else { Some(tm) }
 }
 
+#[cfg(unix)]
 fn normalize_tm(mut tm: Tm) -> Option<i64> {
     tm.tm_sec = 0;
     tm.tm_min = 0;
@@ -416,6 +393,7 @@ fn normalize_tm(mut tm: Tm) -> Option<i64> {
 
 pub struct SystemTimeZone;
 
+#[cfg(unix)]
 impl TimeZone for SystemTimeZone {
     fn local_date(&self, epoch: i64) -> (i64, u32, u32) {
         match local_tm(epoch) {
@@ -449,6 +427,58 @@ impl TimeZone for SystemTimeZone {
         };
         tm.tm_mday = 1;
         normalize_tm(tm).unwrap_or_else(|| epoch - epoch.rem_euclid(86400))
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn local_offset_seconds(epoch: i64) -> i64 {
+    time::OffsetDateTime::from_unix_timestamp(epoch)
+        .ok()
+        .and_then(|utc| time::UtcOffset::local_offset_at(utc).ok())
+        .map(|offset| offset.whole_seconds() as i64)
+        .unwrap_or(0)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn boundary_epoch_with(day_index: i64, reference: i64, offset_at: impl Fn(i64) -> i64) -> i64 {
+    let mut boundary = day_index * 86400 - offset_at(reference);
+    for _ in 0..4 {
+        let next = day_index * 86400 - offset_at(boundary);
+        if next == boundary {
+            return boundary;
+        }
+        boundary = next;
+    }
+    boundary
+}
+
+#[cfg(target_os = "windows")]
+fn boundary_epoch(day_index: i64, reference: i64) -> i64 {
+    boundary_epoch_with(day_index, reference, local_offset_seconds)
+}
+
+#[cfg(target_os = "windows")]
+impl TimeZone for SystemTimeZone {
+    fn local_date(&self, epoch: i64) -> (i64, u32, u32) {
+        let days = (epoch + local_offset_seconds(epoch)).div_euclid(86400);
+        civil_from_days(days)
+    }
+
+    fn day_start(&self, epoch: i64) -> i64 {
+        let days = (epoch + local_offset_seconds(epoch)).div_euclid(86400);
+        boundary_epoch(days, epoch)
+    }
+
+    fn week_start(&self, epoch: i64) -> i64 {
+        let days = (epoch + local_offset_seconds(epoch)).div_euclid(86400);
+        let weekday = (days + 3).rem_euclid(7);
+        boundary_epoch(days - weekday, epoch)
+    }
+
+    fn month_start(&self, epoch: i64) -> i64 {
+        let days = (epoch + local_offset_seconds(epoch)).div_euclid(86400);
+        let (year, month, _) = civil_from_days(days);
+        boundary_epoch(days_from_civil(year, month, 1), epoch)
     }
 }
 
@@ -517,6 +547,39 @@ mod tests {
             game_version: Some("4.0.0".into()),
             unclean,
         }
+    }
+
+    #[test]
+    fn day_boundary_uses_offset_at_boundary_across_dst() {
+        let spring_day = days_from_civil(2025, 3, 9);
+        let spring_reference = spring_day * 86400 + 12 * 3600;
+        let spring_transition = spring_day * 86400 + 7 * 3600;
+        let spring_offset = |epoch: i64| {
+            if epoch >= spring_transition {
+                -4 * 3600
+            } else {
+                -5 * 3600
+            }
+        };
+        assert_eq!(
+            boundary_epoch_with(spring_day, spring_reference, spring_offset),
+            spring_day * 86400 + 5 * 3600
+        );
+
+        let fall_day = days_from_civil(2025, 11, 2);
+        let fall_reference = fall_day * 86400 + 12 * 3600;
+        let fall_transition = fall_day * 86400 + 6 * 3600;
+        let fall_offset = |epoch: i64| {
+            if epoch >= fall_transition {
+                -5 * 3600
+            } else {
+                -4 * 3600
+            }
+        };
+        assert_eq!(
+            boundary_epoch_with(fall_day, fall_reference, fall_offset),
+            fall_day * 86400 + 4 * 3600
+        );
     }
 
     #[test]

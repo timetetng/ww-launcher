@@ -1,5 +1,7 @@
 use super::*;
 
+use std::os::unix::fs::PermissionsExt;
+
 #[test]
 fn parses_env_vars_and_rejects_bad_lines() {
     let envs =

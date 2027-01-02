@@ -51,7 +51,7 @@ pub(crate) fn execute_runtime(
                 cancel: Some(token.flag().clone()),
             };
             let mut log = |line: String| io.log("info", &line);
-            let outcome = runtime::setup_linux(&settings, &game_dir, &options, &mut log)
+            let outcome = runtime::setup_runtime(&settings, &game_dir, &options, &mut log)
                 .map_err(CliError::runtime)?;
             Ok(json!({
                 "game_dir": game_dir.display().to_string(),

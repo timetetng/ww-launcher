@@ -406,11 +406,15 @@ impl LauncherView {
                                 outcome.prefix_dir.display()
                             ));
                         }
-                        self.notify_ok("Linux 运行环境安装完成");
+                        self.notify_ok(if cfg!(windows) {
+                            "Windows 运行环境检查完成"
+                        } else {
+                            "Linux 运行环境安装完成"
+                        });
                     }
                     Err(error) if error == "已取消" => {
-                        self.last_log = Some("已取消安装 Linux 运行环境".into());
-                        self.push_log("runtime", "warning", "已取消安装 Linux 运行环境");
+                        self.last_log = Some("已取消运行环境检查".into());
+                        self.push_log("runtime", "warning", "已取消运行环境检查");
                     }
                     Err(error) => {
                         self.last_log = Some(error.clone());

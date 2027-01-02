@@ -173,16 +173,34 @@ impl MetaField {
     }
 
     pub fn description(self) -> &'static str {
-        match self {
-            Self::LaunchCommand => {
-                "留空时使用内建 dwproton 启动；填写后改为执行该命令（由 /bin/sh -c 解析）。"
+        if cfg!(windows) {
+            match self {
+                Self::LaunchCommand => {
+                    "留空时使用游戏原生程序启动；填写后改为执行该命令（由 cmd /C 解析）。"
+                }
+                Self::ProtonVersion | Self::ProtonDir | Self::PrefixPath => {
+                    "Windows 原生启动不使用此项，保留该配置不影响启动。"
+                }
+                Self::EnvVars => "KEY=VALUE，可用换行或分号分隔多条；在启动游戏时注入。",
+                Self::Resolution => "留空由游戏决定，或填写例如 1920x1080。",
+                Self::ExtraArgs => {
+                    "按 shell 规则拆分后追加给游戏可执行文件，例如 -windowed -dx12。"
+                }
             }
-            Self::ProtonVersion => "填写具体 dwproton 版本号，或填写 latest 使用最新版本。",
-            Self::ProtonDir => "可选：直接指定已解压的 dwproton 目录，留空时自动检测与下载。",
-            Self::PrefixPath => "可选：Wine prefix 目录，留空时使用 $WW_LINUX_HOME/prefix。",
-            Self::EnvVars => "KEY=VALUE，可用换行或分号分隔多条；在启动游戏时注入。",
-            Self::Resolution => "留空由游戏决定，或填写例如 1920x1080。",
-            Self::ExtraArgs => "按 shell 规则拆分后追加给游戏可执行文件，例如 -windowed -dx12。",
+        } else {
+            match self {
+                Self::LaunchCommand => {
+                    "留空时使用内建 dwproton 启动；填写后改为执行该命令（由 /bin/sh -c 解析）。"
+                }
+                Self::ProtonVersion => "填写具体 dwproton 版本号，或填写 latest 使用最新版本。",
+                Self::ProtonDir => "可选：直接指定已解压的 dwproton 目录，留空时自动检测与下载。",
+                Self::PrefixPath => "可选：Wine prefix 目录，留空时使用 $WW_LINUX_HOME/prefix。",
+                Self::EnvVars => "KEY=VALUE，可用换行或分号分隔多条；在启动游戏时注入。",
+                Self::Resolution => "留空由游戏决定，或填写例如 1920x1080。",
+                Self::ExtraArgs => {
+                    "按 shell 规则拆分后追加给游戏可执行文件，例如 -windowed -dx12。"
+                }
+            }
         }
     }
 

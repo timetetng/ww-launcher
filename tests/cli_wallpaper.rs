@@ -1,6 +1,7 @@
 mod common;
 
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
 use common::{
@@ -323,6 +324,7 @@ fn wallpaper_use_custom_path_accepts_a_new_image_or_directory() {
     assert_usage_error(&value, "wallpaper.use");
 }
 
+#[cfg(unix)]
 #[test]
 fn wallpaper_override_pack_selection_survives_reload_and_config_updates() {
     let env = TestEnv::new("wallpaper-override-pack-selected");

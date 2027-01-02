@@ -267,9 +267,8 @@ impl AppSettings {
         }
         let text = serde_json::to_string_pretty(self)
             .map_err(|error| format!("无法序列化应用设置：{error}"))?;
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, text).map_err(|error| format!("无法写入 {}：{error}", tmp.display()))?;
-        fs::rename(&tmp, path).map_err(|error| format!("无法保存 {}：{error}", path.display()))?;
+        crate::fsutil::write_atomic(path, text.as_bytes())
+            .map_err(|error| format!("无法保存 {}：{error}", path.display()))?;
         Ok(())
     }
 }
@@ -537,9 +536,8 @@ pub fn config_unset_at(path: &Path, key: &str) -> Result<(), String> {
     }
     let text = serde_json::to_string_pretty(&value)
         .map_err(|error| format!("无法序列化配置文件：{error}"))?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, text).map_err(|error| format!("无法写入 {}：{error}", tmp.display()))?;
-    fs::rename(&tmp, path).map_err(|error| format!("无法保存 {}：{error}", path.display()))?;
+    crate::fsutil::write_atomic(path, text.as_bytes())
+        .map_err(|error| format!("无法保存 {}：{error}", path.display()))?;
     Ok(())
 }
 
@@ -547,6 +545,7 @@ pub fn load_system_fonts() -> Vec<String> {
     let mut families = BTreeSet::new();
     families.insert("Noto Sans CJK SC".to_string());
     families.insert("JetBrainsMono NF".to_string());
+    #[cfg(target_os = "linux")]
     if let Ok(output) = std::process::Command::new("fc-list")
         .args([":", "family"])
         .output()

@@ -36,9 +36,14 @@ fn paths_reports_isolated_locations_and_honors_game_dir_override() {
         Value::String(env.backend_dir.display().to_string())
     );
     assert_eq!(data["game"], Value::String(game_dir));
+    let expected_log = if cfg!(windows) {
+        env.home.join(".local/share/ww-launcher/logs/game.log")
+    } else {
+        env.linux_home.join("logs/game.log")
+    };
     assert_eq!(
         data["log"],
-        Value::String(env.linux_home.join("logs/game.log").display().to_string())
+        Value::String(expected_log.display().to_string())
     );
     assert_eq!(
         data["checkpoint"],

@@ -1,6 +1,5 @@
 use std::env;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,18 +38,7 @@ pub fn backend_dir() -> PathBuf {
     if let Some(dir) = env::var_os("WW_LAUNCHER_BACKEND_DIR").filter(|value| !value.is_empty()) {
         return PathBuf::from(dir);
     }
-    let base = env::var_os("XDG_DATA_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            env::var_os("HOME")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join(".local")
-                .join("share")
-        });
-    base.join("ww-launcher").join("backend")
+    crate::paths::data_dir().join("backend")
 }
 
 fn uv_dir() -> PathBuf {
@@ -58,7 +46,7 @@ fn uv_dir() -> PathBuf {
 }
 
 pub fn managed_uv() -> PathBuf {
-    uv_dir().join("uv")
+    uv_dir().join(if cfg!(windows) { "uv.exe" } else { "uv" })
 }
 
 fn tools_dir() -> PathBuf {
@@ -82,7 +70,7 @@ fn tmp_dir() -> PathBuf {
 }
 
 pub fn managed_ww() -> PathBuf {
-    bin_dir().join("ww")
+    bin_dir().join(if cfg!(windows) { "ww.exe" } else { "ww" })
 }
 
 pub fn is_managed(path: &Path) -> bool {
@@ -90,16 +78,31 @@ pub fn is_managed(path: &Path) -> bool {
 }
 
 fn is_executable(path: &Path) -> bool {
-    path.is_file()
-        && fs::metadata(path)
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path)
             .map(|meta| meta.permissions().mode() & 0o111 != 0)
             .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 
 pub fn find_system_ww() -> Option<PathBuf> {
     let path = env::var_os("PATH")?;
+    let names: &[&str] = if cfg!(windows) {
+        &["ww.exe", "ww.cmd", "ww.bat", "ww"]
+    } else {
+        &["ww"]
+    };
     env::split_paths(&path)
-        .map(|dir| dir.join("ww"))
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
         .find(|candidate| is_executable(candidate))
 }
 
@@ -310,10 +313,21 @@ fn configure_source_env(cmd: &mut Command, source: &PackageSource) {
 }
 
 fn uv_asset_name(arch: &str) -> Option<&'static str> {
-    match arch {
-        "x86_64" => Some("uv-x86_64-unknown-linux-gnu.tar.gz"),
-        "aarch64" => Some("uv-aarch64-unknown-linux-gnu.tar.gz"),
-        _ => None,
+    #[cfg(target_os = "windows")]
+    {
+        match arch {
+            "x86_64" => Some("uv-x86_64-pc-windows-msvc.zip"),
+            "aarch64" => Some("uv-aarch64-pc-windows-msvc.zip"),
+            _ => None,
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        match arch {
+            "x86_64" => Some("uv-x86_64-unknown-linux-gnu.tar.gz"),
+            "aarch64" => Some("uv-aarch64-unknown-linux-gnu.tar.gz"),
+            _ => None,
+        }
     }
 }
 
@@ -382,7 +396,8 @@ fn download_uv_archive(
         "info",
         format!("正在下载 uv（{}）：{}", source.label, source.url),
     );
-    let mut child = Command::new("curl")
+    let curl = if cfg!(windows) { "curl.exe" } else { "curl" };
+    let mut child = Command::new(curl)
         .args([
             "-fL",
             "--connect-timeout",
@@ -485,22 +500,31 @@ fn download_uv(
     let _ = fs::remove_dir_all(&unpack);
     fs::create_dir_all(&unpack)
         .map_err(|error| format!("无法创建解压目录 {}：{error}", unpack.display()))?;
-    let mut unpack_child = Command::new("tar")
-        .args(["-xzf"])
-        .arg(&archive)
-        .arg("-C")
-        .arg(&unpack)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("无法执行 tar：{error}"))?;
-    let status = wait_with_cancel(&mut unpack_child, cancel)?;
-    if !status.success() {
-        return Err("解压 uv 发行包失败".to_string());
+    #[cfg(target_os = "windows")]
+    {
+        let _ = cancel;
+        extract_zip_archive(&archive, &unpack)?;
     }
-    let found = find_file_named(&unpack, "uv", 3)
-        .ok_or_else(|| "uv 压缩包里没有找到 uv 可执行文件。".to_string())?;
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut unpack_child = Command::new("tar")
+            .args(["-xzf"])
+            .arg(&archive)
+            .arg("-C")
+            .arg(&unpack)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("无法执行 tar：{error}"))?;
+        let status = wait_with_cancel(&mut unpack_child, cancel)?;
+        if !status.success() {
+            return Err("解压 uv 发行包失败".to_string());
+        }
+    }
+    let uv_name = if cfg!(windows) { "uv.exe" } else { "uv" };
+    let found = find_file_named(&unpack, uv_name, 3)
+        .ok_or_else(|| format!("uv 压缩包里没有找到 {uv_name} 可执行文件。"))?;
     fs::create_dir_all(uv_dir())
         .map_err(|error| format!("无法创建 uv 目录 {}：{error}", uv_dir().display()))?;
     let target = managed_uv();
@@ -508,12 +532,16 @@ fn download_uv(
         let _ = fs::remove_file(&target);
     }
     fs::copy(&found, &target).map_err(|error| format!("无法安装 uv：{error}"))?;
-    let mut permissions = fs::metadata(&target)
-        .map_err(|error| format!("无法读取 uv 权限：{error}"))?
-        .permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&target, permissions)
-        .map_err(|error| format!("无法设置 uv 可执行权限：{error}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = fs::metadata(&target)
+            .map_err(|error| format!("无法读取 uv 权限：{error}"))?
+            .permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&target, permissions)
+            .map_err(|error| format!("无法设置 uv 可执行权限：{error}"))?;
+    }
     let _ = fs::remove_file(&archive);
     let _ = fs::remove_dir_all(&unpack);
     if !uv_works(&target) {
@@ -523,6 +551,34 @@ fn download_uv(
         ));
     }
     emit(log, "success", format!("uv 已就绪：{}", target.display()));
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn extract_zip_archive(archive: &Path, unpack: &Path) -> Result<(), String> {
+    let file = fs::File::open(archive).map_err(|error| format!("无法打开 uv 压缩包：{error}"))?;
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|error| format!("无法读取 uv 压缩包：{error}"))?;
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|error| format!("无法解压 uv 发行包：{error}"))?;
+        let Some(relative) = entry.enclosed_name() else {
+            continue;
+        };
+        let target = unpack.join(relative);
+        if entry.is_dir() {
+            fs::create_dir_all(&target).map_err(|error| format!("无法创建解压目录：{error}"))?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|error| format!("无法创建解压目录：{error}"))?;
+        }
+        let mut output =
+            fs::File::create(&target).map_err(|error| format!("无法写入解压文件：{error}"))?;
+        std::io::copy(&mut entry, &mut output)
+            .map_err(|error| format!("无法解压 uv 发行包：{error}"))?;
+    }
     Ok(())
 }
 
@@ -794,23 +850,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn uv_assets_cover_linux_arches() {
-        assert_eq!(
-            uv_asset_name("x86_64"),
-            Some("uv-x86_64-unknown-linux-gnu.tar.gz")
-        );
-        assert_eq!(
-            uv_asset_name("aarch64"),
-            Some("uv-aarch64-unknown-linux-gnu.tar.gz")
-        );
+    fn uv_assets_cover_supported_arches() {
+        let (x86_64, aarch64) = if cfg!(windows) {
+            (
+                "uv-x86_64-pc-windows-msvc.zip",
+                "uv-aarch64-pc-windows-msvc.zip",
+            )
+        } else {
+            (
+                "uv-x86_64-unknown-linux-gnu.tar.gz",
+                "uv-aarch64-unknown-linux-gnu.tar.gz",
+            )
+        };
+        assert_eq!(uv_asset_name("x86_64"), Some(x86_64));
+        assert_eq!(uv_asset_name("aarch64"), Some(aarch64));
         assert_eq!(uv_asset_name("riscv64"), None);
     }
 
     #[test]
     fn managed_layout_lives_under_backend_dir() {
         let ww = managed_ww();
-        assert!(ww.ends_with("backend/bin/ww"));
-        assert!(managed_uv().ends_with("backend/uv/uv"));
+        let ww_suffix = if cfg!(windows) {
+            "backend/bin/ww.exe"
+        } else {
+            "backend/bin/ww"
+        };
+        let uv_suffix = if cfg!(windows) {
+            "backend/uv/uv.exe"
+        } else {
+            "backend/uv/uv"
+        };
+        assert!(ww.ends_with(ww_suffix));
+        assert!(managed_uv().ends_with(uv_suffix));
         assert!(is_managed(&ww));
     }
 

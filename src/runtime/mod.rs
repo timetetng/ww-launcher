@@ -1,32 +1,19 @@
 use std::env;
 use std::fs::{self, OpenOptions};
-use std::os::unix::fs::{PermissionsExt, symlink};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+#[cfg(target_os = "linux")]
+use std::process::{Child, ExitStatus};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
+#[cfg(target_os = "linux")]
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
 use crate::model::AppSettings;
-
-const DWPROTON_RELEASE_API: &str =
-    "https://dawn.wine/api/v1/repos/dawn-winery/dwproton/releases/latest";
-const DWPROTON_DOWNLOAD_BASE: &str = "https://dawn.wine/dawn-winery/dwproton/releases/download";
-const DWPROTON_FALLBACK_VERSION: &str = "11.0-17";
-const DEFAULT_MANGOHUD_CONFIG: &str = "fps,frametime,gpu_temp,cpu_temp";
-const DEFAULT_GAMESCOPE_ARGS: &str = "-W 1920 -H 1080 -f -F fsr";
-
-unsafe extern "C" {
-    fn setsid() -> i32;
-    fn kill(pid: i32, signal: i32) -> i32;
-}
-
-const SIGTERM: i32 = 15;
-const SIGKILL: i32 = 9;
 
 #[derive(Clone, Debug, Default)]
 pub struct RuntimeStatus {
@@ -66,15 +53,33 @@ pub struct LaunchInfo {
     pub tier: Option<String>,
 }
 
+mod common;
+
+#[cfg(target_os = "linux")]
 mod paths;
+#[cfg(target_os = "linux")]
 mod prefix;
+#[cfg(target_os = "linux")]
 mod process;
+#[cfg(target_os = "linux")]
 mod proton;
+#[cfg(target_os = "linux")]
 #[cfg(test)]
 mod tests;
+#[cfg(target_os = "windows")]
+mod windows;
 
 pub(crate) use crate::config_parse::{parse_env_vars, parse_resolution, shell_split};
+pub(crate) use common::*;
+
+#[cfg(target_os = "linux")]
 pub(crate) use paths::*;
+#[cfg(target_os = "linux")]
 pub(crate) use prefix::*;
+#[cfg(target_os = "linux")]
 pub(crate) use process::*;
+#[cfg(target_os = "linux")]
 pub(crate) use proton::*;
+
+#[cfg(target_os = "windows")]
+pub(crate) use windows::*;

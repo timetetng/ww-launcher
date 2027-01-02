@@ -61,6 +61,7 @@ pub(crate) fn resolve_game_dir(
 static CANCEL_PTR: AtomicPtr<AtomicBool> = AtomicPtr::new(std::ptr::null_mut());
 static SIGNAL_INSTALLED: OnceLock<()> = OnceLock::new();
 
+#[cfg(unix)]
 extern "C" fn handle_sigint(_signal: i32) {
     let pointer = CANCEL_PTR.load(Ordering::Relaxed);
     if !pointer.is_null() {
@@ -71,12 +72,14 @@ extern "C" fn handle_sigint(_signal: i32) {
     }
 }
 
+#[cfg(unix)]
 unsafe extern "C" {
     fn signal(signum: i32, handler: usize) -> usize;
 }
 
 pub(crate) fn install_cancel_handler() {
     SIGNAL_INSTALLED.get_or_init(|| {
+        #[cfg(unix)]
         // SIGINT = 2; handler only stores to an atomic flag.
         unsafe {
             signal(2, handle_sigint as *const () as usize);

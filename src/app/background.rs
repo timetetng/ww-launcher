@@ -47,7 +47,7 @@ pub(super) fn spawn_game_log_tail(path: PathBuf, pid: u32, tx: Sender<UiMessage>
                     }
                 }
             }
-            let alive = Path::new("/proc").join(pid.to_string()).exists();
+            let alive = crate::runtime::pid_alive(pid);
             if alive {
                 dead_since = None;
             } else {

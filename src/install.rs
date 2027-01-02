@@ -17,18 +17,37 @@ const TIER_META: [(&str, &str, &str); 3] = [
 
 impl LauncherView {
     pub(crate) fn render_install(&self, t: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let native = cfg!(windows);
         let setup = self.setup.as_ref();
-        let proton_ok = setup.is_some_and(|s| s.proton_dir.is_some());
+        let proton_ok = native || setup.is_some_and(|s| s.proton_dir.is_some());
         let prefix_ok = setup.is_some_and(|s| s.prefix_ready);
         let game_ok = setup.is_some_and(|s| s.game_exists);
         let exe_ok = setup.is_some_and(|s| s.game_exe_exists);
-        let proton_path = setup
-            .and_then(|s| s.proton_dir.as_ref().map(|p| p.display().to_string()))
-            .or_else(|| setup.and_then(|s| s.proton_version.clone()))
-            .unwrap_or_else(|| "尚未安装 dwproton".into());
-        let prefix_path = setup
-            .map(|s| s.prefix_dir.display().to_string())
-            .unwrap_or_else(|| "尚未配置 prefix".into());
+        let proton_label = if native {
+            "原生运行环境"
+        } else {
+            "dwproton 运行时"
+        };
+        let proton_path = if native {
+            "Windows 原生启动，无需额外运行时".into()
+        } else {
+            setup
+                .and_then(|s| s.proton_dir.as_ref().map(|p| p.display().to_string()))
+                .or_else(|| setup.and_then(|s| s.proton_version.clone()))
+                .unwrap_or_else(|| "尚未安装 dwproton".into())
+        };
+        let prefix_label = if native {
+            "启动依赖"
+        } else {
+            "Wine prefix 与 DLL"
+        };
+        let prefix_path = if native {
+            "Windows 原生启动，无需 prefix 与 DLL".into()
+        } else {
+            setup
+                .map(|s| s.prefix_dir.display().to_string())
+                .unwrap_or_else(|| "尚未配置 prefix".into())
+        };
         let game_dir = self
             .effective_path()
             .map(|p| p.display().to_string())
@@ -56,10 +75,14 @@ impl LauncherView {
                             .child(section_title(
                                 t,
                                 "运行环境检查",
-                                "由启动器直接管理 dwproton 与 prefix，不依赖外部脚本",
+                                if native {
+                                    "Windows 直接运行游戏原生程序，无需额外运行环境"
+                                } else {
+                                    "由启动器直接管理 dwproton 与 prefix，不依赖外部脚本"
+                                },
                             ))
-                            .child(self.check_row(t, "dwproton 运行时", &proton_path, proton_ok, setup.is_some()))
-                            .child(self.check_row(t, "Wine prefix 与 DLL", &prefix_path, prefix_ok, setup.is_some()))
+                            .child(self.check_row(t, proton_label, &proton_path, proton_ok, setup.is_some()))
+                            .child(self.check_row(t, prefix_label, &prefix_path, prefix_ok, setup.is_some()))
                             .child(self.check_row(t, "游戏目录", &game_dir, game_ok, self.effective_path().is_some()))
                             .child(self.check_row(t, "游戏主程序", "Client/Binaries/Win64/Client-Win64-Shipping.exe", exe_ok, self.effective_path().is_some()))
                             .child(
@@ -104,15 +127,23 @@ impl LauncherView {
                             .gap(px(12.))
                             .child(section_title(
                                 t,
-                                "一键安装",
-                                "由启动器下载 dwproton、初始化 prefix 并配置图形组件",
+                                if native { "环境检查" } else { "一键安装" },
+                                if native {
+                                    "校验游戏目录与主程序，无需下载运行环境"
+                                } else {
+                                    "由启动器下载 dwproton、初始化 prefix 并配置图形组件"
+                                },
                             ))
                             .child(
                                 div()
                                     .text_size(px(12.5))
                                     .line_height(px(20.))
                                     .text_color(t.text_secondary)
-                                    .child("下载并校验 dwproton，初始化 Wine prefix，配置 DXVK、VKD3D、字体与 NGX。不会自动调用 sudo 或系统包管理器。"),
+                                    .child(if native {
+                                        "Windows 使用游戏本体自带程序运行，不需要安装 Proton、Wine prefix 或图形组件。"
+                                    } else {
+                                        "下载并校验 dwproton，初始化 Wine prefix，配置 DXVK、VKD3D、字体与 NGX。不会自动调用 sudo 或系统包管理器。"
+                                    }),
                             )
                             .child(
                                 div()
@@ -124,7 +155,9 @@ impl LauncherView {
                                         div().flex().child(icon_text_button(
                                             "setup-run",
                                             if self.setup_running {
-                                                "正在安装…"
+                                                "正在检查…"
+                                            } else if native {
+                                                "检查运行环境"
                                             } else {
                                                 "安装运行环境"
                                             },
@@ -146,7 +179,13 @@ impl LauncherView {
                                 let setup_label = progress
                                     .as_ref()
                                     .map(|progress| self.progress_title(progress))
-                                    .unwrap_or_else(|| "正在安装 Linux 运行环境".into());
+                                    .unwrap_or_else(|| {
+                                        if native {
+                                            "正在检查 Windows 运行环境".into()
+                                        } else {
+                                            "正在安装 Linux 运行环境".into()
+                                        }
+                                    });
                                 panel
                                     .child(
                                         div()

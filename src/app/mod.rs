@@ -4,7 +4,6 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -93,17 +92,7 @@ pub fn blurred_wallpaper_path(path: &Path, sigma: u8) -> Option<PathBuf> {
     if sigma == 0 {
         return Some(path.to_path_buf());
     }
-    let cache_base = std::env::var_os("XDG_CACHE_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join(".cache")
-        });
-    let cache_dir = cache_base.join("ww-launcher").join("blur");
+    let cache_dir = crate::paths::cache_dir().join("blur");
     let meta = fs::metadata(path).ok();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     path.hash(&mut hasher);

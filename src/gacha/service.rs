@@ -105,19 +105,7 @@ pub fn sync_state_path(cache_path: &Path) -> PathBuf {
 
 /// 抽卡缓存的默认路径。
 pub fn default_cache_path() -> PathBuf {
-    let data_home = std::env::var_os("XDG_DATA_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join(".local")
-                .join("share")
-        });
-    data_home
-        .join("ww-launcher")
+    crate::paths::data_dir()
         .join("gacha")
         .join("gacha_logs.json.gz")
 }
@@ -236,9 +224,8 @@ fn write_sync_state(
         last_sync_at: unix_now(),
     };
     let text = serde_json::to_string(&state).map_err(|error| GachaError::Io(error.to_string()))?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text).map_err(|error| GachaError::Io(error.to_string()))?;
-    std::fs::rename(&tmp, &path).map_err(|error| GachaError::Io(error.to_string()))
+    crate::fsutil::write_atomic(&path, text.as_bytes())
+        .map_err(|error| GachaError::Io(error.to_string()))
 }
 
 pub(crate) fn sync_url_to(

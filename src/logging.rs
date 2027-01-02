@@ -15,33 +15,11 @@ pub enum LogTone {
 pub(crate) fn local_utc_offset_seconds() -> i64 {
     static OFFSET: OnceLock<i64> = OnceLock::new();
     *OFFSET.get_or_init(|| {
-        std::process::Command::new("date")
-            .arg("+%z")
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .and_then(|output| String::from_utf8(output.stdout).ok())
-            .and_then(|raw| parse_utc_offset(raw.trim()))
+        let now = time::OffsetDateTime::now_utc();
+        time::UtcOffset::local_offset_at(now)
+            .map(|offset| i64::from(offset.whole_seconds()))
             .unwrap_or(0)
     })
-}
-
-pub(crate) fn parse_utc_offset(raw: &str) -> Option<i64> {
-    let bytes = raw.as_bytes();
-    if bytes.len() < 5 {
-        return None;
-    }
-    let sign = match bytes[0] {
-        b'+' => 1,
-        b'-' => -1,
-        _ => return None,
-    };
-    let hours: i64 = raw.get(1..3)?.parse().ok()?;
-    let minutes: i64 = raw.get(3..5)?.parse().ok()?;
-    if hours > 23 || minutes > 59 {
-        return None;
-    }
-    Some(sign * (hours * 3_600 + minutes * 60))
 }
 
 pub(crate) fn clock_time() -> String {
@@ -136,14 +114,6 @@ pub(crate) fn game_log_key(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parses_utc_offsets() {
-        assert_eq!(parse_utc_offset("+0800"), Some(8 * 3600));
-        assert_eq!(parse_utc_offset("-0530"), Some(-(5 * 3600 + 30 * 60)));
-        assert_eq!(parse_utc_offset("+2400"), None);
-        assert_eq!(parse_utc_offset("bad"), None);
-    }
 
     #[test]
     fn classifies_log_tones() {

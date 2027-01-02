@@ -6,23 +6,42 @@ impl LauncherView {
         t: Palette,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
+        let native = cfg!(windows);
         let setup = self.setup.as_ref();
-        let proton_ok = setup.is_some_and(|setup| setup.proton_dir.is_some());
+        let proton_ok = native || setup.is_some_and(|setup| setup.proton_dir.is_some());
         let prefix_ok = setup.is_some_and(|setup| setup.prefix_ready);
         let game_ok = setup.is_some_and(|setup| setup.game_exists);
         let exe_ok = setup.is_some_and(|setup| setup.game_exe_exists);
-        let proton_path = setup
-            .and_then(|setup| {
-                setup
-                    .proton_dir
-                    .as_ref()
-                    .map(|path| path.display().to_string())
-            })
-            .or_else(|| setup.and_then(|setup| setup.proton_version.clone()))
-            .unwrap_or_else(|| "尚未安装 dwproton".into());
-        let prefix_path = setup
-            .map(|setup| setup.prefix_dir.display().to_string())
-            .unwrap_or_else(|| "尚未配置 prefix".into());
+        let proton_label = if native {
+            "原生运行环境"
+        } else {
+            "dwproton 运行时"
+        };
+        let proton_path = if native {
+            "Windows 原生启动，无需额外运行时".into()
+        } else {
+            setup
+                .and_then(|setup| {
+                    setup
+                        .proton_dir
+                        .as_ref()
+                        .map(|path| path.display().to_string())
+                })
+                .or_else(|| setup.and_then(|setup| setup.proton_version.clone()))
+                .unwrap_or_else(|| "尚未安装 dwproton".into())
+        };
+        let prefix_label = if native {
+            "启动依赖"
+        } else {
+            "Wine prefix 与 DLL"
+        };
+        let prefix_path = if native {
+            "Windows 原生启动，无需 prefix 与 DLL".into()
+        } else {
+            setup
+                .map(|setup| setup.prefix_dir.display().to_string())
+                .unwrap_or_else(|| "尚未配置 prefix".into())
+        };
         let game_dir = setup
             .and_then(|setup| setup.game_dir.clone())
             .or_else(|| self.effective_path())
@@ -35,7 +54,13 @@ impl LauncherView {
         let progress_label = progress
             .as_ref()
             .map(|progress| self.progress_title(progress))
-            .unwrap_or_else(|| "正在安装 Linux 运行环境".into());
+            .unwrap_or_else(|| {
+                if native {
+                    "正在检查 Windows 运行环境".into()
+                } else {
+                    "正在安装 Linux 运行环境".into()
+                }
+            });
         let live_note = if running {
             self.last_log.clone().unwrap_or_default()
         } else {
@@ -53,8 +78,8 @@ impl LauncherView {
                     .text_color(t.text)
                     .child("运行环境检查"),
             )
-            .child(self.check_row(t, "dwproton 运行时", &proton_path, proton_ok, setup.is_some()))
-            .child(self.check_row(t, "Wine prefix 与 DLL", &prefix_path, prefix_ok, setup.is_some()))
+            .child(self.check_row(t, proton_label, &proton_path, proton_ok, setup.is_some()))
+            .child(self.check_row(t, prefix_label, &prefix_path, prefix_ok, setup.is_some()))
             .child(self.check_row(t, "游戏目录", &game_dir, game_ok, setup.is_some()))
             .child(self.check_row(
                 t,
@@ -98,11 +123,15 @@ impl LauncherView {
                     .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text)
-                    .child("一键安装"),
+                    .child(if native { "环境检查" } else { "一键安装" }),
             )
             .child(paragraph(
                 t,
-                "由启动器下载并校验 dwproton，初始化 Wine prefix，配置 DXVK、VKD3D、字体与 NGX。不会自动调用 sudo 或系统包管理器。",
+                if native {
+                    "Windows 使用游戏本体自带程序运行，不需要安装 Proton、Wine prefix 或图形组件。"
+                } else {
+                    "由启动器下载并校验 dwproton，初始化 Wine prefix，配置 DXVK、VKD3D、字体与 NGX。不会自动调用 sudo 或系统包管理器。"
+                },
             ))
             .child(
                 div()
@@ -113,9 +142,9 @@ impl LauncherView {
                     .child(small_button(
                         "onboarding-runtime-install",
                         if running {
-                            "正在安装…"
-                        } else if ready {
-                            "检查 / 修复运行环境"
+                            "正在检查…"
+                        } else if ready || native {
+                            "检查运行环境"
                         } else {
                             "安装运行环境"
                         },

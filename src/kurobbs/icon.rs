@@ -2,14 +2,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use super::model::DailyData;
 
 const ICON_TIMEOUT: Duration = Duration::from_secs(5);
 const ICON_MAX_BYTES: usize = 2 * 1024 * 1024;
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub fn energy_icon_url(data: &DailyData) -> Option<&str> {
     let url = data.energy_data.img.trim();
@@ -47,13 +45,7 @@ pub fn ensure_icon_cached(url: &str) -> Option<PathBuf> {
     if image::guess_format(&bytes).is_err() {
         return None;
     }
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = path.with_extension(format!("img.{}.{seq}.tmp", std::process::id()));
-    fs::write(&tmp, &bytes).ok()?;
-    if fs::rename(&tmp, &path).is_err() {
-        let _ = fs::remove_file(&tmp);
-        return None;
-    }
+    crate::fsutil::write_atomic(&path, &bytes).ok()?;
     Some(path)
 }
 
@@ -78,17 +70,7 @@ fn stable_hash(bytes: &[u8]) -> u64 {
 }
 
 fn cache_root() -> PathBuf {
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join(".cache")
-        });
-    base.join("ww-launcher").join("kurobbs").join("icons")
+    crate::paths::cache_dir().join("kurobbs").join("icons")
 }
 
 #[cfg(test)]

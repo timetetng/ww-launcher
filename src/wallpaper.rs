@@ -17,6 +17,7 @@ const USER_AGENT: &str = "ww-launcher-personal-wallpaper-fetch/0.1";
 const FILE_TIMEOUT: Duration = Duration::from_secs(180);
 pub const SUPPORTED_EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "webp", "gif", "bmp"];
 
+#[cfg(target_os = "linux")]
 const PICK_SCRIPT: &str = r#"
 import os
 import sys
@@ -222,6 +223,7 @@ fn catalog_accent(theme: &Value) -> [u8; 3] {
     [0x7f, 0xe0, 0xe6]
 }
 
+#[cfg(target_os = "linux")]
 fn sha256_file(path: &Path) -> Option<String> {
     let output = Command::new("sha256sum").arg(path).output().ok()?;
     if !output.status.success() {
@@ -230,6 +232,15 @@ fn sha256_file(path: &Path) -> Option<String> {
     let text = String::from_utf8(output.stdout).ok()?;
     let hash = text.split_whitespace().next()?;
     (hash.len() == 64).then(|| hash.to_ascii_lowercase())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn sha256_file(path: &Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+
+    let bytes = fs::read(path).ok()?;
+    let digest = Sha256::digest(&bytes);
+    Some(digest.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 fn is_valid(path: &Path, item: &CatalogItem) -> bool {
@@ -321,7 +332,8 @@ fn download_one(
 ) -> Result<(), String> {
     let part = target.with_file_name(format!("{}.part", item.file));
     let _ = fs::remove_file(&part);
-    let mut child = Command::new("curl")
+    let curl = if cfg!(windows) { "curl.exe" } else { "curl" };
+    let mut child = Command::new(curl)
         .args([
             "-L",
             "--fail",
@@ -398,7 +410,7 @@ fn download_one(
         let _ = fs::remove_file(&part);
         return Err(format!("{} 大小或 SHA-256 与清单不符", item.file));
     }
-    fs::rename(&part, target).map_err(|error| {
+    crate::fsutil::replace_file(&part, target).map_err(|error| {
         let _ = fs::remove_file(&part);
         format!("无法保存 {}：{error}", item.file)
     })
@@ -591,15 +603,14 @@ pub fn validate_custom(kind: &str, path: &Path) -> Result<Vec<CustomImage>, Stri
 pub fn resolve_user_path(raw: &str) -> PathBuf {
     let trimmed = raw.trim();
     if trimmed == "~" {
-        return std::env::var_os("HOME")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(trimmed));
+        return crate::paths::home_dir().unwrap_or_else(|| PathBuf::from(trimmed));
     }
-    if let Some(rest) = trimmed.strip_prefix("~/")
-        && let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty())
+    if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+        && let Some(home) = crate::paths::home_dir()
     {
-        return PathBuf::from(home).join(rest);
+        return home.join(rest);
     }
     PathBuf::from(trimmed)
 }
@@ -608,6 +619,7 @@ pub fn pick_dialog(kind: &str) -> Result<Option<PathBuf>, String> {
     pick_dialog_with_title(kind, "")
 }
 
+#[cfg(target_os = "linux")]
 pub fn pick_dialog_with_title(kind: &str, title: &str) -> Result<Option<PathBuf>, String> {
     let output = Command::new("python3")
         .args(["-c", PICK_SCRIPT, kind, title])
@@ -626,6 +638,11 @@ pub fn pick_dialog_with_title(kind: &str, title: &str) -> Result<Option<PathBuf>
     }
     let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
     Ok((!path.is_empty()).then(|| PathBuf::from(path)))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn pick_dialog_with_title(_kind: &str, _title: &str) -> Result<Option<PathBuf>, String> {
+    Err("当前平台暂不支持图形文件选择器，请直接输入路径".to_string())
 }
 
 #[cfg(test)]

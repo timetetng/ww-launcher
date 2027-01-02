@@ -53,7 +53,7 @@ fn mock() -> Mock {
     ));
     fs::write(&script, MOCK_SERVER).expect("写入 mock 服务脚本");
     let config = BackendConfig {
-        program: "python3".to_string(),
+        program: if cfg!(windows) { "python" } else { "python3" }.to_string(),
         args: vec!["-u".to_string(), script.to_string_lossy().into_owned()],
         envs: Vec::new(),
     };

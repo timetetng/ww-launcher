@@ -1,4 +1,3 @@
-use std::process::Stdio;
 use std::thread;
 
 use gpui_kit::prelude::*;
@@ -74,12 +73,7 @@ impl LauncherView {
     }
 
     fn open_external(&mut self, url: &'static str, cx: &mut Context<Self>) {
-        if let Err(error) = std::process::Command::new("xdg-open")
-            .arg(url)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
+        if let Err(error) = crate::open::open_url(url) {
             self.notify_error(format!("无法打开链接：{error}"));
             cx.notify();
         }

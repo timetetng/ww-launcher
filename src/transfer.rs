@@ -103,12 +103,9 @@ pub fn save_pending_at(checkpoint: &DownloadCheckpoint, path: &Path) -> Result<(
         now_ms()
     ));
     fs::write(&temp, &json).map_err(|error| format!("无法写入下载断点：{error}"))?;
-    if fs::rename(&temp, path).is_err() {
-        let _ = fs::remove_file(path);
-        if let Err(error) = fs::rename(&temp, path) {
-            let _ = fs::remove_file(&temp);
-            return Err(format!("无法保存下载断点：{error}"));
-        }
+    if let Err(error) = crate::fsutil::replace_file(&temp, path) {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("无法保存下载断点：{error}"));
     }
     Ok(())
 }

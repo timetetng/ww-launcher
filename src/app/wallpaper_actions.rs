@@ -92,11 +92,8 @@ impl LauncherView {
     }
 
     pub fn open_github(&mut self, cx: &mut Context<Self>) {
-        if let Err(error) = std::process::Command::new("xdg-open")
-            .arg("https://github.com/timetetng/wutheringwaves-cli-manager")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
+        if let Err(error) =
+            crate::open::open_url("https://github.com/timetetng/wutheringwaves-cli-manager")
         {
             self.notify_error(format!("无法打开 ww-manager 的 GitHub 项目：{error}"));
         }

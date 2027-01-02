@@ -182,7 +182,11 @@ impl LauncherView {
             self.modal = Modal::None;
         }
         self.setup_cancel.store(false, Ordering::SeqCst);
-        self.last_log = Some("准备安装 Linux 运行环境".into());
+        self.last_log = Some(if cfg!(windows) {
+            "准备检查 Windows 运行环境".into()
+        } else {
+            "准备安装 Linux 运行环境".into()
+        });
         let tx = self.ui_tx.clone();
         let log_tx = self.ui_tx.clone();
         let settings = self.settings.clone();
@@ -196,7 +200,7 @@ impl LauncherView {
                 cancel: Some(cancel),
                 ..SetupOptions::default()
             };
-            let result = runtime::setup_linux(&settings, &path, &options, &mut log);
+            let result = runtime::setup_runtime(&settings, &path, &options, &mut log);
             let _ = tx.send(UiMessage::SetupDone(result));
         });
         cx.notify();
@@ -206,7 +210,7 @@ impl LauncherView {
         if !self.setup_running || self.setup_cancel.swap(true, Ordering::SeqCst) {
             return;
         }
-        self.push_log("runtime", "info", "正在取消安装 Linux 运行环境…");
+        self.push_log("runtime", "info", "正在取消运行环境检查…");
         cx.notify();
     }
 
@@ -304,9 +308,21 @@ impl LauncherView {
     pub fn ask_setup_run(&mut self, cx: &mut Context<Self>) {
         self.open_modal(
             Modal::Confirm(ConfirmDialog {
-                title: "安装 Linux 运行环境".into(),
-                message: "将由启动器直接下载并校验 dwproton、初始化 prefix 并配置 DXVK/VKD3D/字体。需要 curl、tar、sha512sum 等系统工具；不会自动调用 sudo 或系统包管理器。日志会显示在底部状态栏。".into(),
-                confirm_label: "开始安装".into(),
+                title: if cfg!(windows) {
+                    "检查 Windows 运行环境".into()
+                } else {
+                    "安装 Linux 运行环境".into()
+                },
+                message: if cfg!(windows) {
+                    "将校验游戏目录与游戏主程序。Windows 直接运行原生程序，不会下载或安装其他运行环境。日志会显示在底部状态栏。".into()
+                } else {
+                    "将由启动器直接下载并校验 dwproton、初始化 prefix 并配置 DXVK/VKD3D/字体。需要 curl、tar、sha512sum 等系统工具；不会自动调用 sudo 或系统包管理器。日志会显示在底部状态栏。".into()
+                },
+                confirm_label: if cfg!(windows) {
+                    "开始检查".into()
+                } else {
+                    "开始安装".into()
+                },
                 danger: true,
                 action: ConfirmAction::SetupRun,
             }),

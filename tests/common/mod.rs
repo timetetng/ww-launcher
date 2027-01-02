@@ -67,6 +67,7 @@ impl TestEnv {
             .env("HOME", &self.home)
             .env("XDG_CONFIG_HOME", self.home.join(".config"))
             .env("XDG_DATA_HOME", self.home.join(".local/share"))
+            .env("XDG_CACHE_HOME", self.home.join(".cache"))
             .env("WW_LAUNCHER_CONFIG", env_config)
             .env("WW_LAUNCHER_WW", &self.missing_ww)
             .env("WW_LAUNCHER_BACKEND_DIR", &self.backend_dir)

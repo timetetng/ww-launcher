@@ -1,6 +1,18 @@
 use super::*;
 
+use std::os::unix::process::CommandExt;
+
 use crate::stats;
+
+unsafe extern "C" {
+    fn setsid() -> i32;
+    fn kill(pid: i32, signal: i32) -> i32;
+}
+
+const SIGTERM: i32 = 15;
+const SIGKILL: i32 = 9;
+const DEFAULT_MANGOHUD_CONFIG: &str = "fps,frametime,gpu_temp,cpu_temp";
+const DEFAULT_GAMESCOPE_ARGS: &str = "-W 1920 -H 1080 -f -F fsr";
 
 pub(crate) fn launch_env(
     settings: &AppSettings,
@@ -171,19 +183,8 @@ pub(crate) fn proc_pids() -> Vec<u32> {
         .collect()
 }
 
-pub(crate) fn normalize_cmdline(value: &str) -> String {
-    value.replace('\\', "/").to_ascii_lowercase()
-}
-
-pub(crate) fn is_game_main_cmdline(lower_cmdline: &str) -> bool {
-    lower_cmdline.contains("client-win64-shipping.exe")
-        || lower_cmdline.contains("wutheringwaves.exe")
-}
-
-pub(crate) fn is_game_helper_cmdline(lower_cmdline: &str) -> bool {
-    lower_cmdline.contains("krsdkexternal.exe")
-        || lower_cmdline.contains("pcgameplatform.exe")
-        || lower_cmdline.contains("game_security_protection.exe")
+pub fn pid_alive(pid: u32) -> bool {
+    proc_alive(pid)
 }
 
 pub(crate) fn proc_has_prefix(pid: u32, prefix: &Path) -> bool {
@@ -261,24 +262,6 @@ pub fn game_running(game_dir: &Path, settings: &AppSettings) -> bool {
         }
     }
     false
-}
-
-pub(crate) fn restart_lock_path(game_dir: &Path) -> PathBuf {
-    game_dir.join("Client/Saved/KRLauncherGameRestarting.lock")
-}
-
-pub fn take_restart_lock(game_dir: &Path) -> bool {
-    let path = restart_lock_path(game_dir);
-    if path.is_file() {
-        let _ = fs::remove_file(&path);
-        true
-    } else {
-        false
-    }
-}
-
-pub(crate) fn clear_restart_lock(game_dir: &Path) {
-    let _ = fs::remove_file(restart_lock_path(game_dir));
 }
 
 pub fn stop_game(game_dir: &Path, settings: &AppSettings) -> Result<usize, String> {

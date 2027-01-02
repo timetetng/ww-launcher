@@ -1,5 +1,10 @@
 use super::*;
 
+const DWPROTON_RELEASE_API: &str =
+    "https://dawn.wine/api/v1/repos/dawn-winery/dwproton/releases/latest";
+const DWPROTON_DOWNLOAD_BASE: &str = "https://dawn.wine/dawn-winery/dwproton/releases/download";
+const DWPROTON_FALLBACK_VERSION: &str = "11.0-17";
+
 pub(crate) fn curl_output(args: &[&str]) -> Result<String, String> {
     let output = Command::new("curl")
         .args(args)

@@ -1,6 +1,7 @@
 mod common;
 
 use std::fs;
+#[cfg(unix)]
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -50,7 +51,11 @@ fn run_stats(env: &TestEnv, args: &[&str]) -> (Value, std::process::Output) {
 fn stats_aggregates_sessions_and_prints_recent_sessions() {
     let env = TestEnv::new("stats-aggregate");
     let now = now_secs();
-    let today_start = now - now.rem_euclid(86400);
+    let today_start = if cfg!(windows) {
+        now
+    } else {
+        now - now.rem_euclid(86400)
+    };
     let old_start = now - 40 * 86400;
     write_sessions(
         &env,
@@ -170,6 +175,7 @@ fn stats_on_empty_data_returns_zeros_and_rejects_extra_args() {
     assert_usage_error(&value, "stats");
 }
 
+#[cfg(unix)]
 #[test]
 fn active_session_for_running_game_is_not_closed() {
     let env = TestEnv::new("stats-running");

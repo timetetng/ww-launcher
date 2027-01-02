@@ -139,8 +139,13 @@ impl LauncherView {
                 downloading: Some(true),
             });
         }
+        let label = if cfg!(windows) {
+            "检查 Windows 运行环境"
+        } else {
+            "安装 Linux 运行环境"
+        };
         self.setup_running
-            .then(|| ProgressView::indeterminate("安装 Linux 运行环境"))
+            .then(|| ProgressView::indeterminate(label))
     }
 
     pub fn clear_progress(&mut self) {
@@ -342,7 +347,11 @@ impl LauncherView {
                 return job.clone();
             }
             if self.setup_running {
-                return "正在安装 Linux 运行环境".into();
+                return if cfg!(windows) {
+                    "正在检查 Windows 运行环境".into()
+                } else {
+                    "正在安装 Linux 运行环境".into()
+                };
             }
             return if self
                 .update_check

@@ -534,7 +534,11 @@ impl LauncherView {
         let status_text = if let Some(progress) = &self.progress {
             self.progress_title(progress)
         } else if self.setup_running {
-            "正在安装 Linux 运行环境…".into()
+            if cfg!(windows) {
+                "正在检查 Windows 运行环境…".into()
+            } else {
+                "正在安装 Linux 运行环境…".into()
+            }
         } else if let Some(error) = &self.backend_error {
             format!("后端错误：{error}")
         } else if let Some(log) = &self.last_log {

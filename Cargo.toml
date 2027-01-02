@@ -5,14 +5,28 @@ edition = "2024"
 license = "MPL-2.0"
 
 [dependencies]
-gpui-kit = "1.1"
+gpui-kit = { version = "1.1", default-features = false, features = ["gpui-pre", "component", "assets", "web-threads"] }
+dirs = "6"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.13", features = ["blocking", "json"] }
 flate2 = "1"
+sha2 = "0.11"
 zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 time = { version = "0.3", features = ["local-offset"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui-kit = { version = "1.1", default-features = false, features = ["x11"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [profile.dev]
 opt-level = 1
