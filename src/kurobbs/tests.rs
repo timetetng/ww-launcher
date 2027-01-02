@@ -629,12 +629,23 @@ fn role_list_parse_failure_keeps_detail() {
 }
 
 #[test]
-fn login_callback_via_h5_endpoint_returns_token() {
+fn login_callback_uses_app_endpoint_and_validates_token() {
     let transport = MockTransport::new(|request| {
         if request.url.ends_with("/user/getSmsCodeForH5") {
             return Ok(json!({"code": 0, "data": {"geeTest": false}}).to_string());
         }
-        Ok(json!({"code": 0, "data": {"token": "web-login-token", "userId": "1"}}).to_string())
+        if request.url.ends_with("/user/sdkLogin") {
+            return Ok(json!({
+                "code": 200,
+                "msg": "请求成功",
+                "data": {"token": "app-login-token", "userId": "1"}
+            })
+            .to_string());
+        }
+        if request.url.ends_with("/gamer/role/list") {
+            return Ok(ROLE_LIST_FIXTURE.to_string());
+        }
+        Err("unexpected url".into())
     });
 
     let (response, token) = handle_login_http(
@@ -654,24 +665,80 @@ fn login_callback_via_h5_endpoint_returns_token() {
         &transport,
     );
     assert_eq!(response.status, 200);
-    assert_eq!(token.as_deref(), Some("web-login-token"));
+    assert_eq!(token.as_deref(), Some("app-login-token"));
     let requests = transport.requests();
     let login = requests
         .iter()
-        .find(|r| r.url.ends_with("/user/sdkLoginForH5"))
+        .find(|r| r.url.ends_with("/user/sdkLogin"))
         .unwrap();
-    assert!(!requests.iter().any(|r| r.url.ends_with("/user/loginForH5")));
-    assert_eq!(header(login, "Source"), Some("h5"));
-    assert!(header(login, "devCode").is_some_and(|value| value.contains("127.0.0.1")));
-    assert!(header(login, "User-Agent").is_some());
+    assert!(!requests.iter().any(|r| r.url.ends_with("/sdkLoginForH5")));
+    assert_eq!(header(login, "source"), Some("android"));
+    assert_eq!(
+        header(login, "devcode"),
+        Some("2fba3859fe9bfe9099f2696b8648c2c6")
+    );
+    assert_eq!(header(login, "User-Agent"), Some("okhttp/3.10.0"));
     let form = form_map(&login.form);
     assert_eq!(form.get("mobile").map(String::as_str), Some("13800138000"));
     assert_eq!(form.get("code").map(String::as_str), Some("123456"));
-    assert!(!form.contains_key("devCode"));
+    assert_eq!(
+        form.get("devCode").map(String::as_str),
+        Some("2fba3859fe9bfe9099f2696b8648c2c6")
+    );
+    assert_eq!(form.get("gameList").map(String::as_str), Some(""));
+    assert!(requests.iter().any(|r| r.url.ends_with("/gamer/role/list")));
 
     let (response, token) = handle_login_http("POST", "/token", "token=manual%2Dtoken", &transport);
     assert_eq!(response.status, 200);
     assert_eq!(token.as_deref(), Some("manual-token"));
+}
+
+#[test]
+fn login_accepts_string_encoded_data_and_rejects_role_list_token_errors() {
+    let encoded = json!({"token": "string-data-token", "userId": "1"}).to_string();
+    let transport = MockTransport::new(move |request| {
+        if request.url.ends_with("/user/sdkLogin") {
+            return Ok(json!({"code": 200, "msg": "请求成功", "data": encoded}).to_string());
+        }
+        if request.url.ends_with("/gamer/role/list") {
+            return Ok(ROLE_LIST_FIXTURE.to_string());
+        }
+        Err("unexpected url".into())
+    });
+    let (response, token) = handle_login_http(
+        "POST",
+        "/login",
+        "mobile=13800138000&code=123456",
+        &transport,
+    );
+    assert!(response.body.contains("\"ok\":true"));
+    assert_eq!(token.as_deref(), Some("string-data-token"));
+
+    let rejected = MockTransport::new(|request| {
+        if request.url.ends_with("/user/sdkLogin") {
+            return Ok(json!({"code": 200, "data": {"token": "web-token"}}).to_string());
+        }
+        if request.url.ends_with("/gamer/role/list") {
+            return Ok(json!({"code": 220, "msg": "登录已过期，请重新登录"}).to_string());
+        }
+        Err("unexpected url".into())
+    });
+    let (response, token) = handle_login_http(
+        "POST",
+        "/login",
+        "mobile=13800138000&code=123456",
+        &rejected,
+    );
+    assert!(token.is_none());
+    assert!(response.body.contains("\"ok\":false"));
+    assert!(response.body.contains("登录成功但 token 不可用"));
+    assert!(response.body.contains("库街区登录已过期"));
+
+    let (response, token) = handle_login_http("POST", "/token", "token=web-token", &rejected);
+    assert!(token.is_none());
+    assert!(response.body.contains("\"ok\":false"));
+    assert!(response.body.contains("token 校验失败"));
+    assert!(response.body.contains("库街区登录已过期"));
 }
 
 #[test]
@@ -838,7 +905,7 @@ fn login_send_and_login_errors_return_visible_messages() {
 #[test]
 fn login_endpoint_preserves_api_error_message_for_code_220() {
     let transport = MockTransport::new(|request| {
-        assert!(request.url.ends_with("/user/sdkLoginForH5"));
+        assert!(request.url.ends_with("/user/sdkLogin"));
         Ok(json!({"code": 220, "msg": "验证码错误或已过期"}).to_string())
     });
     let (response, token) = handle_login_http(
@@ -863,7 +930,10 @@ fn logout_then_web_login_returns_new_token() {
     assert!(!load_config(&path).unwrap().unwrap().has_token());
 
     let transport = MockTransport::new(|request| {
-        assert!(request.url.ends_with("/user/sdkLoginForH5"));
+        if request.url.ends_with("/gamer/role/list") {
+            return Ok(ROLE_LIST_FIXTURE.to_string());
+        }
+        assert!(request.url.ends_with("/user/sdkLogin"));
         Ok(json!({"code": 200, "msg": "success", "data": {"token": "fresh-token"}}).to_string())
     });
     let (response, token) = handle_login_http(
@@ -882,7 +952,12 @@ fn logout_then_web_login_returns_new_token() {
 
 #[test]
 fn login_server_receives_callback_over_local_http() {
-    let transport = MockTransport::new(|_| Ok(json!({"code": 0, "data": {}}).to_string()));
+    let transport = MockTransport::new(|request| {
+        if request.url.ends_with("/gamer/role/list") {
+            return Ok(ROLE_LIST_FIXTURE.to_string());
+        }
+        Ok(json!({"code": 0, "data": {}}).to_string())
+    });
     let (url_tx, url_rx) = std::sync::mpsc::channel::<String>();
     std::thread::scope(|scope| {
         let handle = scope.spawn(|| {

@@ -62,6 +62,7 @@ pub struct KurobbsLoginState {
     pub web_url: Option<String>,
     pub web_seq: u64,
     pub web_cancel: Arc<AtomicBool>,
+    pub token_save_busy: bool,
 }
 
 impl Default for KurobbsLoginState {
@@ -77,6 +78,7 @@ impl Default for KurobbsLoginState {
             web_url: None,
             web_seq: 0,
             web_cancel: Arc::new(AtomicBool::new(false)),
+            token_save_busy: false,
         }
     }
 }
@@ -303,6 +305,10 @@ pub enum UiMessage {
     KurobbsLoginDone {
         seq: u64,
         result: Result<String, String>,
+    },
+    KurobbsTokenValidated {
+        token: String,
+        result: Result<(), String>,
     },
     GachaSync {
         manual: bool,

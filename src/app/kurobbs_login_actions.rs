@@ -118,18 +118,26 @@ impl LauncherView {
             cx.notify();
             return;
         }
+        if self.kurobbs_login.token_save_busy {
+            return;
+        }
         if self.kurobbs_login.web_busy {
             self.abort_kurobbs_web_login();
         }
-        match ww_launcher::kurobbs::login::save_token(&kurobbs_config_file(), &token) {
-            Ok(config) => {
-                self.kurobbs_token_input.update(cx, |input, cx| {
-                    input.set_value("", window, cx);
-                });
-                self.apply_saved_kurobbs_token(config, "token 已保存", cx);
-            }
-            Err(error) => self.notify_error(format!("保存 token 失败：{error}")),
-        }
+        self.kurobbs_login.token_save_busy = true;
+        self.kurobbs_token_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+        });
+        let tx = self.ui_tx.clone();
+        thread::spawn(move || {
+            let result = (|| {
+                let transport =
+                    ww_launcher::kurobbs::http::ReqwestTransport::new(KUROBBS_HTTP_TIMEOUT)
+                        .map_err(|error| format!("无法初始化 HTTP 客户端：{error}"))?;
+                ww_launcher::kurobbs::login::fetch_roles(&token, &transport).map(|_| ())
+            })();
+            let _ = tx.send(UiMessage::KurobbsTokenValidated { token, result });
+        });
         cx.notify();
     }
 

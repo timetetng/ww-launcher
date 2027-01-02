@@ -1,10 +1,38 @@
 mod common;
 
 use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
+use std::thread;
 
-use common::{TestEnv, assert_code, assert_runtime_error, assert_success};
+use common::{TestEnv, assert_code, assert_runtime_error, assert_success, parse_json};
 use serde_json::{Value, json};
+
+fn run_login_with_mock(
+    env: &TestEnv,
+    token: &str,
+    body: &'static str,
+) -> (Value, std::process::Output) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 8192];
+        let _ = stream.read(&mut buffer);
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        stream.write_all(response.as_bytes()).unwrap();
+    });
+    let mut command = env.command(&["--json", "kurobbs", "login", "--token", token]);
+    command.env("WW_LAUNCHER_KUROBBS_BASE_URL", format!("http://{addr}"));
+    let output = command.output().expect("run ww-launcher binary");
+    server.join().unwrap();
+    (parse_json(&output), output)
+}
 
 #[test]
 fn kurobbs_login_status_and_missing_token_daily() {
@@ -16,7 +44,8 @@ fn kurobbs_login_status_and_missing_token_daily() {
     assert_success(&value, "kurobbs.status");
     assert_eq!(value["data"]["logged_in"], Value::Bool(false));
 
-    let (value, output) = env.run_json(&["--json", "kurobbs", "login", "--token", token]);
+    let (value, output) =
+        run_login_with_mock(&env, token, r#"{"code":0,"msg":"请求成功","data":[]}"#);
     assert_code(&output, 0);
     assert_success(&value, "kurobbs.login");
     assert_eq!(value["data"]["logged_in"], Value::Bool(true));
@@ -49,7 +78,8 @@ fn kurobbs_login_status_and_missing_token_daily() {
 fn kurobbs_status_reads_snapshot_of_selected_account() {
     let env = TestEnv::new("kurobbs-status-account");
     let token = "env-secret-token-456";
-    let (value, output) = env.run_json(&["--json", "kurobbs", "login", "--token", token]);
+    let (value, output) =
+        run_login_with_mock(&env, token, r#"{"code":0,"msg":"请求成功","data":[]}"#);
     assert_code(&output, 0);
     assert_success(&value, "kurobbs.login");
 

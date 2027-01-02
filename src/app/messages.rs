@@ -267,6 +267,26 @@ impl LauncherView {
                 }
                 cx.notify();
             }
+            UiMessage::KurobbsTokenValidated { token, result } => {
+                self.kurobbs_login.token_save_busy = false;
+                match result {
+                    Ok(()) => {
+                        match ww_launcher::kurobbs::login::save_token(
+                            &ww_launcher::kurobbs::config::config_path(
+                                &crate::model::settings_path(),
+                            ),
+                            &token,
+                        ) {
+                            Ok(config) => {
+                                self.apply_saved_kurobbs_token(config, "token 已保存", cx);
+                            }
+                            Err(error) => self.notify_error(format!("保存 token 失败：{error}")),
+                        }
+                    }
+                    Err(error) => self.notify_error(format!("token 校验失败：{error}")),
+                }
+                cx.notify();
+            }
             UiMessage::GachaSync { manual, result } => {
                 self.gacha_sync_busy = false;
                 match result {

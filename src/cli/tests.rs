@@ -745,13 +745,27 @@ fn kurobbs_login_token_and_status_redact_secret() {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     {
+        struct RoleListMock;
+        impl ww_launcher::kurobbs::http::Transport for RoleListMock {
+            fn post_form(
+                &self,
+                request: &ww_launcher::kurobbs::http::HttpRequest,
+            ) -> Result<String, String> {
+                if request.url.ends_with("/gamer/role/list") {
+                    return Ok(r#"{"code":0,"msg":"请求成功","data":[]}"#.into());
+                }
+                Err("unexpected url".into())
+            }
+        }
+        let settings_path = global.settings_path();
+        let config_file = ww_launcher::kurobbs::config::config_path(&settings_path);
         let io = CliIo::new(true, &mut stdout, &mut stderr);
-        let saved = execute(
-            global.clone(),
-            Command::Kurobbs(KurobbsCmd::Login {
-                token: Some("very-secret-token".into()),
-            }),
+        let saved = super::commands::kurobbs::login_with_transport(
+            &config_file,
+            &settings_path,
+            Some("very-secret-token".into()),
             &io,
+            &RoleListMock,
         )
         .unwrap();
         assert_eq!(saved["logged_in"], json!(true));

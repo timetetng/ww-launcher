@@ -322,10 +322,14 @@ impl LauncherView {
                             .gap(px(8.))
                             .child(small_button(
                                 "kurobbs-token-save",
-                                "保存 token",
+                                if state.token_save_busy {
+                                    "校验中…"
+                                } else {
+                                    "保存 token"
+                                },
                                 ButtonKind::Filled,
                                 t,
-                                false,
+                                state.token_save_busy,
                                 cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.save_kurobbs_token(window, cx);
                                 }),

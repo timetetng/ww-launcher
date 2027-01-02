@@ -17,7 +17,7 @@ pub const BASE_URL: &str = "https://api.kurobbs.com";
 pub const GAME_ID_WUWA: i64 = 3;
 
 pub const SMS_CODE_PATH: &str = "/user/getSmsCodeForH5";
-pub const LOGIN_PATH: &str = "/user/sdkLoginForH5";
+pub const LOGIN_PATH: &str = "/user/sdkLogin";
 pub const ROLE_LIST_PATH: &str = "/gamer/role/list";
 pub const REQUEST_TOKEN_PATH: &str = "/aki/roleBox/requestToken";
 pub const DAILY_PATH: &str = "/gamer/widget/game3/getData";
@@ -115,9 +115,14 @@ pub struct KuroClient<'a> {
 
 impl<'a> KuroClient<'a> {
     pub fn new(transport: &'a dyn Transport) -> Self {
+        let base_url = std::env::var("WW_LAUNCHER_KUROBBS_BASE_URL")
+            .ok()
+            .map(|value| value.trim().trim_end_matches('/').to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| BASE_URL.to_string());
         Self {
             transport,
-            base_url: BASE_URL.to_string(),
+            base_url,
         }
     }
 
@@ -158,11 +163,16 @@ impl<'a> KuroClient<'a> {
         Ok(())
     }
 
-    pub fn login_for_h5(&self, mobile: &str, code: &str) -> Result<String, KuroError> {
+    pub fn login_by_sms(&self, mobile: &str, code: &str) -> Result<String, KuroError> {
         let body = self.post(
             LOGIN_PATH,
-            h5_login_headers(),
-            vec![("mobile", mobile), ("code", code)],
+            app_login_headers(),
+            vec![
+                ("mobile", mobile),
+                ("code", code),
+                ("devCode", APP_DEV_CODE),
+                ("gameList", ""),
+            ],
         )?;
         let envelope = parse_login_envelope(&body)?;
         let token = envelope
@@ -637,6 +647,24 @@ impl<'a> KuroClient<'a> {
         headers.push(("version", "4.0.0"));
         headers
     }
+}
+
+const APP_DEV_CODE: &str = "2fba3859fe9bfe9099f2696b8648c2c6";
+
+fn app_login_headers() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("osversion", "Android"),
+        ("devcode", APP_DEV_CODE),
+        ("distinct_id", "765485e7-30ce-4496-9a9c-a2ac1c03c02c"),
+        ("countrycode", "CN"),
+        ("ip", "10.0.2.233"),
+        ("model", "2211133C"),
+        ("source", "android"),
+        ("lang", "zh-Hans"),
+        ("version", "1.0.9"),
+        ("versioncode", "1090"),
+        ("User-Agent", "okhttp/3.10.0"),
+    ]
 }
 
 fn h5_login_headers() -> Vec<(&'static str, &'static str)> {

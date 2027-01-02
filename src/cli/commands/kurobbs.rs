@@ -10,7 +10,7 @@ use ww_launcher::kurobbs::config::{
     save_sign_in_record, save_snapshot, sign_in_path, signed_on, snapshot_dir, snapshot_path,
     unix_now,
 };
-use ww_launcher::kurobbs::http::ReqwestTransport;
+use ww_launcher::kurobbs::http::{ReqwestTransport, Transport};
 use ww_launcher::kurobbs::login::run_login_server_with_settings;
 use ww_launcher::kurobbs::sync::sync_snapshots;
 
@@ -94,22 +94,35 @@ fn execute_login(
     token: Option<String>,
     io: &CliIo<'_>,
 ) -> Result<Value, CliError> {
+    let transport = ReqwestTransport::new(Duration::from_secs(HTTP_TIMEOUT_SECS))
+        .map_err(|error| CliError::runtime(format!("无法初始化 HTTP 客户端：{error}")))?;
+    login_with_transport(path, settings_path, token, io, &transport)
+}
+
+pub(crate) fn login_with_transport(
+    path: &std::path::Path,
+    settings_path: &std::path::Path,
+    token: Option<String>,
+    io: &CliIo<'_>,
+    transport: &dyn Transport,
+) -> Result<Value, CliError> {
     let (token, method) = match token {
         Some(token) => {
             let token = token.trim().to_string();
             if token.is_empty() {
                 return Err(CliError::usage("--token 不能为空"));
             }
+            KuroClient::new(transport)
+                .role_list(&token)
+                .map_err(runtime)?;
             (token, "token")
         }
         None => {
-            let transport = ReqwestTransport::new(Duration::from_secs(HTTP_TIMEOUT_SECS))
-                .map_err(|error| CliError::runtime(format!("无法初始化 HTTP 客户端：{error}")))?;
             let mut on_ready = |url: &str| {
                 io.log("info", &format!("请在浏览器打开：{url}"));
             };
             let token = run_login_server_with_settings(
-                &transport,
+                transport,
                 Duration::from_secs(LOGIN_TIMEOUT_SECS),
                 settings_path,
                 &mut on_ready,

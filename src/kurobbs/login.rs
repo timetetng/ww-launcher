@@ -508,11 +508,24 @@ pub fn handle_login_http_with_session(
             let mobile = field("mobile").trim().to_string();
             let code = field("code").trim().to_string();
             let client = KuroClient::new(transport);
-            match client.login_for_h5(&mobile, &code) {
-                Ok(token) => (
-                    HttpResponse::json(200, r#"{"ok":true,"msg":"登录成功"}"#.into()),
-                    Some(token),
-                ),
+            match client.login_by_sms(&mobile, &code) {
+                Ok(token) => match client.role_list(&token) {
+                    Ok(_) => (
+                        HttpResponse::json(200, r#"{"ok":true,"msg":"登录成功"}"#.into()),
+                        Some(token),
+                    ),
+                    Err(error) => (
+                        HttpResponse::json(
+                            200,
+                            serde_json::json!({
+                                "ok": false,
+                                "msg": format!("登录成功但 token 不可用：{error}")
+                            })
+                            .to_string(),
+                        ),
+                        None,
+                    ),
+                },
                 Err(error) => (
                     HttpResponse::json(
                         200,
@@ -530,10 +543,24 @@ pub fn handle_login_http_with_session(
                     None,
                 );
             }
-            (
-                HttpResponse::json(200, r#"{"ok":true,"msg":"token 已接收"}"#.into()),
-                Some(token),
-            )
+            let client = KuroClient::new(transport);
+            match client.role_list(&token) {
+                Ok(_) => (
+                    HttpResponse::json(200, r#"{"ok":true,"msg":"token 已接收"}"#.into()),
+                    Some(token),
+                ),
+                Err(error) => (
+                    HttpResponse::json(
+                        200,
+                        serde_json::json!({
+                            "ok": false,
+                            "msg": format!("token 校验失败：{error}")
+                        })
+                        .to_string(),
+                    ),
+                    None,
+                ),
+            }
         }
         _ => (
             HttpResponse::json(404, r#"{"ok":false,"msg":"not found"}"#.into()),
