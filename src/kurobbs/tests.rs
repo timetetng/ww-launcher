@@ -657,9 +657,12 @@ fn login_callback_via_h5_endpoint_returns_token() {
     let requests = transport.requests();
     let login = requests
         .iter()
-        .find(|r| r.url.ends_with("/user/loginForH5"))
+        .find(|r| r.url.ends_with("/user/sdkLoginForH5"))
         .unwrap();
+    assert!(!requests.iter().any(|r| r.url.ends_with("/user/loginForH5")));
     assert_eq!(header(login, "Source"), Some("h5"));
+    assert!(header(login, "devCode").is_some_and(|value| value.contains("127.0.0.1")));
+    assert!(header(login, "User-Agent").is_some());
     let form = form_map(&login.form);
     assert_eq!(form.get("mobile").map(String::as_str), Some("13800138000"));
     assert_eq!(form.get("code").map(String::as_str), Some("123456"));
@@ -668,6 +671,51 @@ fn login_callback_via_h5_endpoint_returns_token() {
     let (response, token) = handle_login_http("POST", "/token", "token=manual%2Dtoken", &transport);
     assert_eq!(response.status, 200);
     assert_eq!(token.as_deref(), Some("manual-token"));
+}
+
+#[test]
+fn login_endpoint_preserves_api_error_message_for_code_220() {
+    let transport = MockTransport::new(|request| {
+        assert!(request.url.ends_with("/user/sdkLoginForH5"));
+        Ok(json!({"code": 220, "msg": "验证码错误或已过期"}).to_string())
+    });
+    let (response, token) = handle_login_http(
+        "POST",
+        "/login",
+        "mobile=13800138000&code=000000",
+        &transport,
+    );
+    assert_eq!(response.status, 200);
+    assert!(token.is_none());
+    assert!(response.body.contains("验证码错误或已过期"));
+    assert!(!response.body.contains("登录已过期"));
+}
+
+#[test]
+fn logout_then_web_login_returns_new_token() {
+    let dir = temp_dir("logout-relogin");
+    let settings = dir.join("settings.json");
+    let path = config_path(&settings);
+    save_token(&path, "old-token").unwrap();
+    logout(&path).unwrap();
+    assert!(!load_config(&path).unwrap().unwrap().has_token());
+
+    let transport = MockTransport::new(|request| {
+        assert!(request.url.ends_with("/user/sdkLoginForH5"));
+        Ok(json!({"code": 200, "msg": "success", "data": {"token": "fresh-token"}}).to_string())
+    });
+    let (response, token) = handle_login_http(
+        "POST",
+        "/login",
+        "mobile=13800138000&code=123456",
+        &transport,
+    );
+    assert!(response.body.contains("\"ok\":true"));
+    assert_eq!(token.as_deref(), Some("fresh-token"));
+    let saved = save_token(&path, token.as_deref().unwrap()).unwrap();
+    assert_eq!(saved.token, "fresh-token");
+    assert!(saved.has_token());
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

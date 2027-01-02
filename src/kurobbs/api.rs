@@ -17,7 +17,7 @@ pub const BASE_URL: &str = "https://api.kurobbs.com";
 pub const GAME_ID_WUWA: i64 = 3;
 
 pub const SMS_CODE_PATH: &str = "/user/getSmsCodeForH5";
-pub const LOGIN_PATH: &str = "/user/loginForH5";
+pub const LOGIN_PATH: &str = "/user/sdkLoginForH5";
 pub const ROLE_LIST_PATH: &str = "/gamer/role/list";
 pub const REQUEST_TOKEN_PATH: &str = "/aki/roleBox/requestToken";
 pub const DAILY_PATH: &str = "/gamer/widget/game3/getData";
@@ -151,20 +151,20 @@ impl<'a> KuroClient<'a> {
     pub fn send_sms_code(&self, mobile: &str, geetest_data: &str) -> Result<(), KuroError> {
         let body = self.post(
             SMS_CODE_PATH,
-            vec![("Source", "h5")],
+            h5_login_headers(),
             vec![("mobile", mobile), ("geeTestData", geetest_data)],
         )?;
-        parse_envelope(&body)?;
+        parse_login_envelope(&body)?;
         Ok(())
     }
 
     pub fn login_for_h5(&self, mobile: &str, code: &str) -> Result<String, KuroError> {
         let body = self.post(
             LOGIN_PATH,
-            vec![("Source", "h5")],
+            h5_login_headers(),
             vec![("mobile", mobile), ("code", code)],
         )?;
-        let envelope = parse_envelope(&body)?;
+        let envelope = parse_login_envelope(&body)?;
         let token = envelope
             .data
             .get("token")
@@ -639,12 +639,31 @@ impl<'a> KuroClient<'a> {
     }
 }
 
+fn h5_login_headers() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("Source", "h5"),
+        ("User-Agent", IOS_USER_AGENT),
+        ("devCode", DEFAULT_DEV_CODE),
+        ("version", "4.0.0"),
+        ("Origin", "https://www.kurobbs.com"),
+        ("Referer", "https://www.kurobbs.com/"),
+    ]
+}
+
 struct Envelope {
     code: i64,
     data: Value,
 }
 
 fn parse_envelope(body: &str) -> Result<Envelope, KuroError> {
+    parse_envelope_with(body, true)
+}
+
+fn parse_login_envelope(body: &str) -> Result<Envelope, KuroError> {
+    parse_envelope_with(body, false)
+}
+
+fn parse_envelope_with(body: &str, map_token_expired: bool) -> Result<Envelope, KuroError> {
     let value: Value = serde_json::from_str(body).map_err(|_| KuroError::Json)?;
     let object = value.as_object().ok_or(KuroError::Json)?;
     let code = object
@@ -663,7 +682,7 @@ fn parse_envelope(body: &str) -> Result<Envelope, KuroError> {
         }
     }
     match code {
-        CODE_TOKEN_EXPIRED => return Err(KuroError::TokenExpired),
+        CODE_TOKEN_EXPIRED if map_token_expired => return Err(KuroError::TokenExpired),
         CODE_BAT_EXPIRED => return Err(KuroError::BatExpired),
         0 | 200 => {}
         other => {
