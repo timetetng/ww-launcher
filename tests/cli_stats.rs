@@ -16,7 +16,11 @@ fn now_secs() -> i64 {
 }
 
 fn stats_dir(env: &TestEnv) -> std::path::PathBuf {
-    env.home.join(".local/share/ww-launcher/stats")
+    env.home
+        .join(".local")
+        .join("share")
+        .join("ww-launcher")
+        .join("stats")
 }
 
 fn write_sessions(env: &TestEnv, lines: &[String]) {

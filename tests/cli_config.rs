@@ -385,7 +385,11 @@ fn config_path_override_and_env_isolation() {
     assert_success(&value, "config.set");
     assert!(env_settings.exists());
     assert!(
-        !env.home.join(".config/ww-launcher/settings.json").exists(),
+        !env.home
+            .join(".config")
+            .join("ww-launcher")
+            .join("settings.json")
+            .exists(),
         "WW_LAUNCHER_CONFIG must isolate from the home config dir"
     );
 
