@@ -250,7 +250,7 @@ impl LauncherView {
                             .child(setting_row(
                                 t,
                                 "背景模糊",
-                                "对当前壁纸做高斯模糊并缓存，不增加实时滤镜开销",
+                                "仅对设置等非首页界面生效，首页与统计页保持清晰；模糊图会缓存",
                                 slider_control(t, &self.slider_blur, format!("{blur}")),
                             ))
                             .child(setting_row(
@@ -531,7 +531,7 @@ impl LauncherView {
                                     .text_size(px(11.))
                                     .line_height(px(17.))
                                     .text_color(t.text_faint)
-                                    .child("背景模糊会生成缓存图片，首次切换档位时可能需要短暂等待；主题色与毛玻璃均即时生效。"),
+                                    .child("背景模糊仅作用于设置等界面，首页与统计页保持清晰；首次切换档位时可能需要生成缓存，主题色与毛玻璃均即时生效。"),
                             ),
                     ),
             )

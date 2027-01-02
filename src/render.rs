@@ -608,9 +608,12 @@ impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.palette();
         let wallpaper = &self.wallpapers[self.current];
-        let path =
+        let path = if self.page.uses_wallpaper_blur() {
             crate::app::blurred_wallpaper_path(&wallpaper.path, self.settings.background_blur)
-                .unwrap_or_else(|| wallpaper.path.clone());
+                .unwrap_or_else(|| wallpaper.path.clone())
+        } else {
+            wallpaper.path.clone()
+        };
         let close_tier_overlay = !matches!(self.modal, Modal::None);
         let brightness = self.settings.background_brightness.clamp(20, 100);
         let dim_alpha =
