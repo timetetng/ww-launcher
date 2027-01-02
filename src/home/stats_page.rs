@@ -2306,6 +2306,12 @@ impl LauncherView {
             .border_color(t.border)
             .children(difficulties.iter().enumerate().map(|(index, difficulty)| {
                 let active = index == 0;
+                let difficulty_name = difficulty.difficulty_name.trim();
+                let difficulty_label = if difficulty_name.is_empty() {
+                    format!("难度 {}", difficulty.difficulty)
+                } else {
+                    difficulty_name.to_string()
+                };
                 div()
                     .flex_1()
                     .min_w(px(0.))
@@ -2313,6 +2319,30 @@ impl LauncherView {
                     .when(index > 0, |cell| {
                         cell.pl(px(18.)).border_l_1().border_color(t.border_soft)
                     })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_baseline()
+                            .justify_between()
+                            .gap(px(10.))
+                            .pb(px(5.))
+                            .child(
+                                div()
+                                    .font_family(SERIF)
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(if active { t.text } else { t.text_secondary })
+                                    .child(difficulty_label),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(10.))
+                                    .text_color(t.text_muted)
+                                    .child("已得 / 上限"),
+                            ),
+                    )
                     .child(
                         div()
                             .flex()
@@ -2352,12 +2382,45 @@ impl LauncherView {
         if let Some(difficulty) = turbulent
             && let Some(challenge) = difficulty.challenge_list.first()
         {
+            let challenge_name = if challenge.challenge_name.trim().is_empty() {
+                difficulty.difficulty_name.trim().to_string()
+            } else {
+                challenge.challenge_name.trim().to_string()
+            };
+            let rank = challenge.rank_grade().to_uppercase();
             body = body.child(
                 div()
                     .w(px(398.))
                     .flex_none()
                     .flex()
                     .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_baseline()
+                            .justify_between()
+                            .gap(px(12.))
+                            .pb(px(8.))
+                            .child(
+                                div()
+                                    .font_family(SERIF)
+                                    .text_size(px(18.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(t.text)
+                                    .child(challenge_name),
+                            )
+                            .when(!rank.is_empty(), |row| {
+                                row.child(
+                                    div()
+                                        .font_family(SERIF)
+                                        .text_size(px(22.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(t.gold)
+                                        .child(rank),
+                                )
+                            }),
+                    )
                     .child(
                         div()
                             .font_family(NUM)
