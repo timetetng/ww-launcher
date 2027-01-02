@@ -92,6 +92,10 @@ impl LauncherView {
                     cx,
                 );
             }
+            ConfirmAction::KurobbsLogout => {
+                self.modal = Modal::None;
+                self.logout_kurobbs(cx);
+            }
             ConfirmAction::StopGame => {
                 let Some(path) = self.path_required() else {
                     self.modal = Modal::None;

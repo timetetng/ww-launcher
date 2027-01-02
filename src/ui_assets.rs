@@ -30,7 +30,10 @@ const ICON_DOWNLOAD_WORKERS: usize = 8;
 const ICON_MANIFEST_FILE: &str = "manifest.json";
 pub const DAILY_SIGN_ICON: &str = "daily-sign.png";
 pub const DAILY_PODCAST_ICON: &str = "daily-podcast.png";
-const BUILTIN_ICONS: [(&str, &[u8]); 8] = [
+pub const BANNER_ABYSS_ICON: &str = "banner-abyss.jpg";
+pub const BANNER_SLASH_ICON: &str = "banner-slash.jpg";
+pub const BANNER_MATRIX_ICON: &str = "banner-matrix.png";
+const BUILTIN_ICONS: [(&str, &[u8]); 11] = [
     ("rank-3.png", include_bytes!("../assets/matrix/rank-3.png")),
     ("rank-4.png", include_bytes!("../assets/matrix/rank-4.png")),
     ("rank-6.png", include_bytes!("../assets/matrix/rank-6.png")),
@@ -53,6 +56,18 @@ const BUILTIN_ICONS: [(&str, &[u8]); 8] = [
     (
         DAILY_PODCAST_ICON,
         include_bytes!("../assets/daily/daily-podcast.png"),
+    ),
+    (
+        BANNER_ABYSS_ICON,
+        include_bytes!("../assets/banners/banner-abyss.jpg"),
+    ),
+    (
+        BANNER_SLASH_ICON,
+        include_bytes!("../assets/banners/banner-slash.jpg"),
+    ),
+    (
+        BANNER_MATRIX_ICON,
+        include_bytes!("../assets/banners/banner-matrix.png"),
     ),
 ];
 pub const ICON_REFRESH_SECS: i64 = 30 * 24 * 60 * 60;

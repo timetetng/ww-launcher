@@ -134,6 +134,7 @@ pub enum ConfirmAction {
     Checkout(String),
     DownloadGame { server: String, tier: String },
     StopGame,
+    KurobbsLogout,
 }
 
 #[derive(Clone)]
@@ -224,6 +225,7 @@ pub enum Modal {
     GachaUrl,
     Stamina,
     Onboarding,
+    KurobbsAccountMenu,
 }
 
 pub enum UiMessage {

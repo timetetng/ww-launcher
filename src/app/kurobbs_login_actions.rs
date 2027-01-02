@@ -200,6 +200,23 @@ impl LauncherView {
         cx.notify();
     }
 
+    pub fn open_kurobbs_account_menu(&mut self, cx: &mut Context<Self>) {
+        self.modal = Modal::KurobbsAccountMenu;
+        cx.notify();
+    }
+
+    pub fn open_kurobbs_logout_confirm(&mut self, cx: &mut Context<Self>) {
+        self.modal = Modal::Confirm(ConfirmDialog {
+            title: "退出库街区登录".into(),
+            message: "退出后将清除本机保存的 token 与账号会话，需要重新登录才能同步战绩数据。"
+                .into(),
+            confirm_label: "退出登录".into(),
+            danger: true,
+            action: ConfirmAction::KurobbsLogout,
+        });
+        cx.notify();
+    }
+
     pub fn logout_kurobbs(&mut self, cx: &mut Context<Self>) {
         if self.kurobbs_login.web_busy {
             self.abort_kurobbs_web_login();

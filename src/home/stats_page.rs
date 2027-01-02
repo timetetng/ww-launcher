@@ -27,10 +27,13 @@ use ww_launcher::kurobbs::icon::{energy_icon_url, ensure_icon_cached, store_ener
 use ww_launcher::kurobbs::model::DailyData;
 
 use super::*;
-use crate::app::{Modal, UiMessage};
+use crate::app::{Modal, Page, SettingsTab, UiMessage};
 use crate::fonts::{MONO, NUM, SERIF};
 use crate::stats::{self, Session, Summary, SystemTimeZone};
-use crate::ui_assets::{IconRequest, IconSources, collect_icon_requests, widget_icon_filename};
+use crate::ui_assets::{
+    BANNER_ABYSS_ICON, BANNER_MATRIX_ICON, BANNER_SLASH_ICON, IconRequest, IconSources,
+    collect_icon_requests, widget_icon_filename,
+};
 
 const STATS_BASE_WIDTH: f32 = 1200.0;
 const STATS_BASE_HEIGHT: f32 = 800.0;
@@ -1067,7 +1070,64 @@ impl LauncherView {
                                         role_id
                                     }),
                             ),
-                    ),
+                    )
+                    .when(!logged_in, |bar| {
+                        bar.child(div().ml(px(6.)).child(archive_button(
+                            "stats-kurobbs-login",
+                            "登录",
+                            t,
+                            false,
+                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.navigate(Page::Settings, cx);
+                                this.select_settings_tab(SettingsTab::Kurobbs, cx);
+                                this.refresh_kurobbs_config(cx);
+                            }),
+                        )))
+                    })
+                    .when(logged_in, |bar| {
+                        let account = self
+                            .stats
+                            .as_ref()
+                            .map(|snapshot| snapshot.kurobbs.role_name.trim().to_string())
+                            .filter(|name| !name.is_empty())
+                            .unwrap_or_else(|| "已登录".to_string());
+                        bar.child(
+                            div()
+                                .ml(px(6.))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .text_color(t.text_muted)
+                                                .child("账号"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.5))
+                                                .text_color(t.text_secondary)
+                                                .child(account),
+                                        ),
+                                )
+                                .child(archive_button(
+                                    "stats-kurobbs-logout",
+                                    "登出",
+                                    t,
+                                    false,
+                                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.open_kurobbs_account_menu(cx)
+                                    }),
+                                )),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -1221,6 +1281,84 @@ impl LauncherView {
             row = row.child(right);
         }
         row
+    }
+
+    fn screen_banner(
+        &self,
+        t: Palette,
+        art: &str,
+        title: &'static str,
+        subtitle: impl Into<gpui_kit::SharedString>,
+        right: Option<gpui_kit::AnyElement>,
+    ) -> gpui_kit::Div {
+        let subtitle: gpui_kit::SharedString = subtitle.into();
+        let mut banner = div()
+            .relative()
+            .w_full()
+            .h(px(150.))
+            .flex_none()
+            .rounded(px(2.))
+            .overflow_hidden()
+            .border_1()
+            .border_color(t.border)
+            .bg(t.panel_strong);
+        if let Some(path) = icon_path(art) {
+            banner = banner.child(
+                img(path)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover),
+            );
+        }
+        let mut content = div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_row()
+            .items_end()
+            .justify_between()
+            .gap(px(16.))
+            .px(px(24.))
+            .pt(px(14.))
+            .pb(px(18.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .font_family(SERIF)
+                            .text_size(px(37.))
+                            .font_weight(FontWeight::BOLD)
+                            .line_height(px(40.))
+                            .text_color(t.text)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(t.text_muted)
+                            .child(subtitle),
+                    ),
+            );
+        if let Some(right) = right {
+            content = content.child(right);
+        }
+        banner
+            .child(div().absolute().inset_0().bg(linear_gradient(
+                90.,
+                linear_color_stop(t.ink.opacity(0.92), 0.0),
+                linear_color_stop(t.ink.opacity(0.18), 1.0),
+            )))
+            .child(div().absolute().inset_0().bg(linear_gradient(
+                180.,
+                linear_color_stop(Hsla::from(rgba(0x00000000)), 0.0),
+                linear_color_stop(t.ink.opacity(0.82), 1.0),
+            )))
+            .child(content)
     }
 
     fn empty_state(
@@ -1852,44 +1990,40 @@ impl LauncherView {
             .iter()
             .map(|area| area.max_star)
             .sum();
-        let title = div()
+        let difficulty_name = if difficulty.difficulty_name.trim().is_empty() {
+            format!("难度 {}", difficulty.difficulty)
+        } else {
+            difficulty.difficulty_name.trim().to_string()
+        };
+        let stars_right = div()
             .flex()
             .flex_row()
-            .items_end()
-            .justify_between()
-            .gap(px(16.))
+            .items_baseline()
+            .gap(px(6.))
             .child(
                 div()
-                    .font_family(SERIF)
-                    .text_size(px(38.))
+                    .font_family(NUM)
+                    .text_size(px(34.))
                     .font_weight(FontWeight::BOLD)
-                    .line_height(px(42.))
-                    .text_color(t.text)
-                    .child("逆境深塔"),
+                    .text_color(t.error)
+                    .child(total_stars.to_string()),
             )
             .child(
                 div()
-                    .flex()
-                    .flex_row()
-                    .items_baseline()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .font_family(NUM)
-                            .text_size(px(34.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(t.error)
-                            .child(total_stars.to_string()),
-                    )
-                    .child(
-                        div()
-                            .font_family(NUM)
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_muted)
-                            .child(format!("/ {max_stars} 星")),
-                    ),
-            );
+                    .font_family(NUM)
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text_muted)
+                    .child(format!("/ {max_stars} 星")),
+            )
+            .into_any_element();
+        let title = self.screen_banner(
+            t,
+            BANNER_ABYSS_ICON,
+            "逆境深塔",
+            format!("{difficulty_name} · 三座塔 十二层 · 每层队伍"),
+            Some(stars_right),
+        );
         let difficulty_cards =
             div()
                 .mt(px(16.))
@@ -2154,7 +2288,13 @@ impl LauncherView {
         };
         let report = &stored.data;
         let role_index = view.role_index.as_ref();
-        let title = self.screen_title(t, "冥歌海墟", "", None);
+        let title = self.screen_banner(
+            t,
+            BANNER_SLASH_ICON,
+            "冥歌海墟",
+            "无尽湍渊 + 7–11 层队伍",
+            None,
+        );
         let mut difficulties: Vec<&SlashDifficulty> = report.difficulty_list.iter().collect();
         difficulties.sort_by_key(|difficulty| std::cmp::Reverse(difficulty.difficulty));
         let seas = div()
@@ -2353,7 +2493,13 @@ impl LauncherView {
         };
         let report = &stored.data;
         let role_index = view.role_index.as_ref();
-        let title = self.screen_title(t, "终焉矩阵", "奇点扩张 · 稳态协议 · 限定角色金数", None);
+        let title = self.screen_banner(
+            t,
+            BANNER_MATRIX_ICON,
+            "终焉矩阵",
+            "奇点扩张 · 稳态协议 · 限定角色金数",
+            None,
+        );
         let mut modes: Vec<&MatrixMode> = report.mode_details.iter().collect();
         modes.sort_by_key(|mode| std::cmp::Reverse(mode.mode_id));
 
@@ -2435,55 +2581,11 @@ impl LauncherView {
             );
         }
 
-        let mut body = div().flex().flex_col().child(title).child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px(28.))
-                .mt(px(14.))
-                .items_start()
-                .child(
-                    div()
-                        .relative()
-                        .w(px(330.))
-                        .h(px(126.))
-                        .flex_none()
-                        .rounded(px(2.))
-                        .overflow_hidden()
-                        .border_1()
-                        .border_color(t.border)
-                        .bg(t.panel_strong)
-                        .child(div().absolute().inset_0().bg(linear_gradient(
-                            180.,
-                            linear_color_stop(Hsla::from(rgba(0x00000000)), 0.0),
-                            linear_color_stop(t.ink.opacity(0.9), 1.0),
-                        )))
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(18.))
-                                .bottom(px(14.))
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .font_family(SERIF)
-                                        .text_size(px(25.))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(t.text)
-                                        .child("终焉矩阵"),
-                                )
-                                .child(
-                                    div()
-                                        .font_family(MONO)
-                                        .text_size(px(10.5))
-                                        .text_color(t.text_muted)
-                                        .child("MATRIX OF ENDLESS"),
-                                ),
-                        ),
-                )
-                .child(modes_col),
-        );
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .child(title)
+            .child(div().mt(px(14.)).child(modes_col));
 
         for mode in modes {
             let mode_name = matrix_mode_name(mode.mode_id);

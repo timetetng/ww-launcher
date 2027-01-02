@@ -21,6 +21,7 @@ mod appearance;
 mod backend;
 mod confirm;
 mod info;
+mod kurobbs_menu;
 mod wallpaper;
 
 fn backend_fact(
@@ -82,6 +83,7 @@ impl LauncherView {
             Modal::WallpaperPath => self.render_modal_wallpaper_path(t, cx),
             Modal::GachaUrl => self.render_modal_gacha_url(t, cx),
             Modal::Stamina => self.render_modal_stamina(t, cx),
+            Modal::KurobbsAccountMenu => self.render_modal_kurobbs_account_menu(t, cx),
         };
 
         let modal_key: usize = match &self.modal {
@@ -100,6 +102,7 @@ impl LauncherView {
             Modal::EditUpdateMirror(_) => 12,
             Modal::Stamina => 13,
             Modal::GachaUrl => 14,
+            Modal::KurobbsAccountMenu => 15,
         };
         let _ = window;
         div()
@@ -117,7 +120,8 @@ impl LauncherView {
                 | Modal::EditGameDir
                 | Modal::EditMeta(_)
                 | Modal::GachaUrl
-                | Modal::Stamina => {
+                | Modal::Stamina
+                | Modal::KurobbsAccountMenu => {
                     this.modal = Modal::None;
                     cx.notify();
                 }

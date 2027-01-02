@@ -127,7 +127,7 @@ impl LauncherView {
                                     t,
                                     false,
                                     cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.logout_kurobbs(cx);
+                                        this.open_kurobbs_logout_confirm(cx);
                                     }),
                                 ))
                             }),
