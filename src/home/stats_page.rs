@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::thread;
 
 use gpui_kit::{
-    ClickEvent, FontWeight, Hsla, ObjectFit, div, img, linear_color_stop, linear_gradient, px, rgba,
+    ClickEvent, FontWeight, Hsla, ObjectFit, div, img, linear_color_stop, linear_gradient, rgba,
 };
 use time::{Date, Duration, OffsetDateTime, UtcOffset, Weekday};
 use ww_launcher::gacha::cache::load_cache;
@@ -31,6 +31,32 @@ use crate::app::{Modal, UiMessage};
 use crate::fonts::{MONO, NUM, SERIF};
 use crate::stats::{self, Session, Summary, SystemTimeZone};
 use crate::ui_assets::{IconRequest, IconSources, collect_icon_requests, widget_icon_filename};
+
+const STATS_BASE_WIDTH: f32 = 1200.0;
+const STATS_BASE_HEIGHT: f32 = 800.0;
+const STATS_SCALE_MIN: f32 = 0.85;
+const STATS_SCALE_MAX: f32 = 1.8;
+
+thread_local! {
+    static STATS_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+pub(crate) fn stats_scale(width: f32, height: f32) -> f32 {
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return 1.0;
+    }
+    let ratio = (width / STATS_BASE_WIDTH).min(height / STATS_BASE_HEIGHT);
+    ratio.clamp(STATS_SCALE_MIN, STATS_SCALE_MAX)
+}
+
+fn set_stats_scale(scale: f32) {
+    STATS_SCALE.with(|cell| cell.set(scale));
+}
+
+fn px(value: f32) -> gpui_kit::Pixels {
+    let scale = STATS_SCALE.with(|cell| cell.get());
+    gpui_kit::px(value * scale)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum StatsTab {
@@ -797,7 +823,13 @@ impl LauncherView {
         let _ = cx;
     }
 
-    pub(crate) fn render_stats(&self, t: Palette, cx: &mut Context<Self>) -> gpui_kit::Div {
+    pub(crate) fn render_stats(
+        &self,
+        t: Palette,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        set_stats_scale(scale);
         let header = self.render_stats_header(t, cx);
         let tabs = self.render_stats_tabs(t, cx);
         let body = match self.stats_tab {
@@ -1493,7 +1525,7 @@ impl LauncherView {
                                 .mb(px(6.))
                                 .flex()
                                 .flex_col()
-                                .child(avatar_box(t, path, 52., None))
+                                .child(avatar_box(t, path, 64., None))
                                 .child(
                                     div()
                                         .mt(px(3.))
@@ -1687,7 +1719,7 @@ impl LauncherView {
                     .gap(px(22.))
                     .child(
                         div()
-                            .size(px(150.))
+                            .size(px(176.))
                             .flex_none()
                             .flex()
                             .items_center()
@@ -1985,7 +2017,7 @@ impl LauncherView {
                                         .text_color(t.text_muted)
                                         .child(format!("/{}", area.max_star)),
                                 )
-                                .child(div().text_size(px(12.)).text_color(t.gold).child("▲")),
+                                .child(div().text_size(px(16.)).text_color(t.gold).child("▲")),
                         ),
                 );
                 for (floor_index, floor) in area
@@ -2002,13 +2034,13 @@ impl LauncherView {
                     );
                     let mut row = div()
                         .relative()
-                        .h(px(64.))
-                        .when(floor_index > 0, |row| row.mt(px(6.)))
-                        .px(px(12.))
+                        .h(px(72.))
+                        .when(floor_index > 0, |row| row.mt(px(5.)))
+                        .px(px(16.))
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(10.))
+                        .gap(px(14.))
                         .border_b_1()
                         .border_color(t.border_soft)
                         .overflow_hidden();
@@ -2041,9 +2073,9 @@ impl LauncherView {
                             div()
                                 .relative()
                                 .font_family(SERIF)
-                                .text_size(px(13.5))
+                                .text_size(px(17.))
                                 .font_weight(FontWeight::BOLD)
-                                .w(px(50.))
+                                .w(px(66.))
                                 .flex_none()
                                 .text_color(if empty { t.text_muted } else { t.text })
                                 .child(floor_name(floor.floor)),
@@ -2058,9 +2090,9 @@ impl LauncherView {
                                 .children((0..3).map(|index| {
                                     let earned = index < floor.star;
                                     div()
-                                        .w(px(17.))
-                                        .text_size(px(12.))
-                                        .line_height(px(22.))
+                                        .w(px(24.))
+                                        .text_size(px(17.))
+                                        .line_height(px(28.))
                                         .flex()
                                         .justify_center()
                                         .text_color(if earned {
@@ -2080,11 +2112,11 @@ impl LauncherView {
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(4.))
+                                .gap(px(8.))
                                 .children(roles.iter().map(|role| {
                                     let chain = role_index
                                         .and_then(|index| index.chain_count(role.role_id));
-                                    avatar_box(t, role_icon(role.role_id), 30., chain)
+                                    avatar_box(t, role_icon(role.role_id), 46., chain)
                                 })),
                         );
                     }
@@ -2529,11 +2561,11 @@ impl LauncherView {
                                 row.border_t_1().border_color(t.border_soft)
                             })
                             .child(buff_box(t, buff_path, 0))
-                            .child(div().flex().flex_row().items_center().gap(px(6.)).children(
+                            .child(div().flex().flex_row().items_center().gap(px(8.)).children(
                                 team.role_list.iter().map(|role| {
                                     let chain = role_index
                                         .and_then(|index| index.chain_count(role.role_id));
-                                    avatar_box(t, role_icon(role.role_id), 34., chain)
+                                    avatar_box(t, role_icon(role.role_id), 46., chain)
                                 }),
                             ))
                             .child(
@@ -2556,8 +2588,8 @@ impl LauncherView {
                                     .when_some(score_icon, |row, path| {
                                         row.child(
                                             img(path)
-                                                .w(px(19.))
-                                                .h(px(19.))
+                                                .w(px(28.))
+                                                .h(px(28.))
                                                 .object_fit(ObjectFit::Contain),
                                         )
                                     })
@@ -2936,7 +2968,7 @@ fn avatar_box(t: Palette, image: Option<PathBuf>, size: f32, chain: Option<u8>) 
         .when_some(image, |container, path| {
             container
                 .child(img(path).size_full().object_fit(ObjectFit::Cover))
-                .child(div().absolute().inset_0().bg(Hsla::from(rgba(0x06131F24))))
+                .child(div().absolute().inset_0().bg(Hsla::from(rgba(0x06131F10))))
         });
     let mut wrapper = div()
         .relative()
@@ -2949,12 +2981,12 @@ fn avatar_box(t: Palette, image: Option<PathBuf>, size: f32, chain: Option<u8>) 
         wrapper = wrapper.child(
             div()
                 .absolute()
-                .right(px(-4.))
-                .bottom(px(-4.))
-                .min_w(px(15.))
-                .h(px(15.))
-                .px(px(2.))
-                .rounded(px(2.))
+                .right(px(-5.))
+                .bottom(px(-5.))
+                .min_w(px(22.))
+                .h(px(22.))
+                .px(px(3.))
+                .rounded(px(3.))
                 .bg(if full { t.gold } else { t.ink })
                 .border_1()
                 .border_color(if full {
@@ -2966,8 +2998,8 @@ fn avatar_box(t: Palette, image: Option<PathBuf>, size: f32, chain: Option<u8>) 
                 .items_center()
                 .justify_center()
                 .font_family(MONO)
-                .text_size(px(9.))
-                .line_height(px(13.))
+                .text_size(px(13.))
+                .line_height(px(18.))
                 .text_color(if full { t.ink } else { t.text_secondary })
                 .child(chain.min(6).to_string()),
         );
@@ -2978,7 +3010,7 @@ fn avatar_box(t: Palette, image: Option<PathBuf>, size: f32, chain: Option<u8>) 
 fn buff_box(t: Palette, image: Option<PathBuf>, quality: i64) -> gpui_kit::Div {
     let accent = quality_color(quality);
     let mut box_el = div()
-        .size(px(24.))
+        .size(px(34.))
         .flex_none()
         .rounded(px(2.))
         .overflow_hidden()
@@ -3008,7 +3040,7 @@ fn rank_badge(t: Palette, rank: i64) -> gpui_kit::Div {
         && let Some(path) = icon_path(filename)
     {
         return div()
-            .size(px(62.))
+            .size(px(86.))
             .flex_none()
             .flex()
             .items_center()
@@ -3016,7 +3048,7 @@ fn rank_badge(t: Palette, rank: i64) -> gpui_kit::Div {
             .child(img(path).size_full().object_fit(ObjectFit::Contain));
     }
     div()
-        .size(px(62.))
+        .size(px(86.))
         .flex_none()
         .rounded(px(2.))
         .border_1()
@@ -3029,9 +3061,9 @@ fn rank_badge(t: Palette, rank: i64) -> gpui_kit::Div {
         .child(
             div()
                 .font_family(NUM)
-                .text_size(px(28.))
+                .text_size(px(38.))
                 .font_weight(FontWeight::BOLD)
-                .line_height(px(28.))
+                .line_height(px(38.))
                 .text_color(t.gold)
                 .child(rank.to_string()),
         )
@@ -3055,11 +3087,11 @@ fn half_group<'a>(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(8.))
-        .child(div().flex().flex_row().items_center().gap(px(6.)).children(
+        .gap(px(10.))
+        .child(div().flex().flex_row().items_center().gap(px(8.)).children(
             half.role_list.iter().map(|role| {
                 let chain = role_index.and_then(|index| index.chain_count(role.role_id));
-                avatar_box(t, role_icon(role.role_id), 34., chain)
+                avatar_box(t, role_icon(role.role_id), 46., chain)
             }),
         ))
         .child(buff_box(t, buff_path, half.buff_quality))
@@ -3216,14 +3248,14 @@ fn stamina_side_card(
                 .when_some(icon, |row, path| {
                     row.child(
                         img(path)
-                            .w(px(24.))
-                            .h(px(24.))
+                            .w(px(34.))
+                            .h(px(34.))
                             .flex_none()
                             .object_fit(ObjectFit::Contain),
                     )
                 })
                 .when(!has_icon, |row| {
-                    row.child(div().size(px(24.)).flex_none().bg(t.panel_strong))
+                    row.child(div().size(px(34.)).flex_none().bg(t.panel_strong))
                 })
                 .child(
                     div()
@@ -3276,7 +3308,7 @@ fn stamina_row(
         .border_color(t.border_soft)
         .child(
             div()
-                .size(px(28.))
+                .size(px(38.))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -3348,6 +3380,16 @@ fn stamina_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stats_scale_follows_window_size_with_clamps() {
+        assert_eq!(stats_scale(1200.0, 800.0), 1.0);
+        assert!((stats_scale(1800.0, 1100.0) - 1.375).abs() < 1e-6);
+        assert_eq!(stats_scale(1020.0, 720.0), 0.85);
+        assert_eq!(stats_scale(4000.0, 3000.0), 1.8);
+        assert_eq!(stats_scale(0.0, 800.0), 1.0);
+        assert_eq!(stats_scale(f32::NAN, 800.0), 1.0);
+    }
 
     #[test]
     fn matrix_score_tiers_follow_thresholds() {

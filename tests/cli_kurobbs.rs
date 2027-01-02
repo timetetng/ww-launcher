@@ -115,7 +115,7 @@ fn kurobbs_icons_prune_removes_expired_entries_and_keeps_others() {
     fs::write(
         cache.join("manifest.json"),
         json!({
-            "version": 1,
+            "version": 2,
             "entries": {
                 "fresh.png": {"url": "https://example.com/fresh.png", "size": 5, "fetched_at": now},
                 "old.png": {"url": "https://example.com/old.png", "size": 3, "fetched_at": 1}

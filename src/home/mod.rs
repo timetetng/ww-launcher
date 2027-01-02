@@ -156,7 +156,7 @@ mod stamina;
 mod stats_page;
 mod status;
 
-pub(crate) use stats_page::{StatsSnapshot, StatsTab, icon_requests_for_snapshot};
+pub(crate) use stats_page::{StatsSnapshot, StatsTab, icon_requests_for_snapshot, stats_scale};
 
 fn home_fact(
     t: Palette,

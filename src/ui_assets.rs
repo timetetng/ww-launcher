@@ -25,7 +25,7 @@ const ROLE_FALLBACK_HOSTS: [&str; 3] =
 const ROLE_AVATAR_PATH: &str = "/XutheringWavesUID/resource/avatar";
 const XWUID_WEAPON_PATH: &str = "/XutheringWavesUID/resource/weapon";
 const XWUID_MAP_PATH: &str = "/XutheringWavesUID/resource/map/id2name.json";
-const ICON_MANIFEST_VERSION: u32 = 1;
+const ICON_MANIFEST_VERSION: u32 = 2;
 const ICON_DOWNLOAD_WORKERS: usize = 8;
 const ICON_MANIFEST_FILE: &str = "manifest.json";
 pub const DAILY_SIGN_ICON: &str = "daily-sign.png";
@@ -150,8 +150,10 @@ fn load_icon_manifest(cache_dir: &Path) -> IconManifest {
         Ok(text) => text,
         Err(_) => return IconManifest::default(),
     };
-    let mut manifest: IconManifest = serde_json::from_str(&text).unwrap_or_default();
-    manifest.version = ICON_MANIFEST_VERSION;
+    let manifest: IconManifest = serde_json::from_str(&text).unwrap_or_default();
+    if manifest.version != ICON_MANIFEST_VERSION {
+        return IconManifest::default();
+    }
     manifest
 }
 
@@ -1464,6 +1466,24 @@ mod tests {
         assert!(hit.ready.is_empty());
         assert!(hit.failed.is_empty());
         assert_eq!(hit.skipped, 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stale_manifest_version_invalidates_cached_entries() {
+        let dir = temp_dir("manifest-version");
+        let now = 1_700_000_000;
+        let old = r#"{"version":1,"entries":{"role_1.png":{"url":"https://example.com/old-lowres.png","size":3,"fetched_at":1700000000}},"failures":{}}"#;
+        fs::write(manifest_path(&dir), old).unwrap();
+        let manifest = load_icon_manifest(&dir);
+        assert_eq!(manifest.version, ICON_MANIFEST_VERSION);
+        assert!(manifest.entries.is_empty());
+        assert!(manifest.failures.is_empty());
+
+        let requests = vec![icon_request("role_1.png", "https://example.com/hi.png")];
+        let outcome = sync_icons_with(&dir, &requests, now, |_| Ok(b"new".to_vec()));
+        assert_eq!(outcome.ready, vec!["role_1.png"]);
+        assert_eq!(fs::read(dir.join("role_1.png")).unwrap(), b"new");
         let _ = fs::remove_dir_all(&dir);
     }
 

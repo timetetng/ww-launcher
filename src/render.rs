@@ -432,6 +432,7 @@ impl LauncherView {
         &self,
         page: Page,
         t: Palette,
+        stats_scale: f32,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let home = page == Page::Home;
@@ -441,7 +442,7 @@ impl LauncherView {
             Page::Home => self.render_home(t, cx).into_any_element(),
             Page::Install => self.render_install(t, cx).into_any_element(),
             Page::Clean => self.render_clean(t, cx).into_any_element(),
-            Page::Stats => self.render_stats(t, cx).into_any_element(),
+            Page::Stats => self.render_stats(t, stats_scale, cx).into_any_element(),
             Page::Settings => self.render_settings(t, cx).into_any_element(),
         };
         div()
@@ -470,9 +471,14 @@ impl LauncherView {
             .into_any_element()
     }
 
-    fn render_page(&self, t: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_page(
+        &self,
+        t: Palette,
+        stats_scale: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let animate = self.settings.tab_animation && !self.settings.reduce_motion;
-        let current = self.render_page_layer(self.page, t, cx);
+        let current = self.render_page_layer(self.page, t, stats_scale, cx);
         let seq = self.page_anim_seq;
         let mut stack = div().id("page-stack").relative().size_full();
         if let Some(previous) = self.previous_page.filter(|previous| *previous != self.page) {
@@ -482,7 +488,7 @@ impl LauncherView {
                     .top_0()
                     .left_0()
                     .size_full()
-                    .child(self.render_page_layer(previous, t, cx))
+                    .child(self.render_page_layer(previous, t, stats_scale, cx))
                     .with_animation(
                         ElementId::named_usize("page-exit", seq as usize),
                         motion::page_exit_animation(
@@ -607,6 +613,9 @@ impl LauncherView {
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.palette();
+        let viewport = window.viewport_size();
+        let stats_scale =
+            crate::home::stats_scale(f32::from(viewport.width), f32::from(viewport.height));
         let wallpaper = &self.wallpapers[self.current];
         let path = if self.page.uses_wallpaper_blur() {
             crate::app::blurred_wallpaper_path(&wallpaper.path, self.settings.background_blur)
@@ -679,7 +688,7 @@ impl Render for LauncherView {
                             .flex_1()
                             .min_h(px(0.))
                             .relative()
-                            .child(self.render_page(t, cx)),
+                            .child(self.render_page(t, stats_scale, cx)),
                     )
                     .when(self.page != Page::Home, |shell| {
                         shell.child(self.render_footer(t, cx))
