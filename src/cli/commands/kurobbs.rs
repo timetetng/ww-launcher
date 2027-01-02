@@ -2,11 +2,13 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use ww_launcher::kurobbs::api::{
-    KuroClient, KuroError, fetch_daily_with_refresh, find_wuwa_role, pick_wuwa_role,
+    KuroClient, KuroError, SignInResult, fetch_daily_with_refresh, find_wuwa_role, pick_wuwa_role,
 };
 use ww_launcher::kurobbs::config::{
-    DailySnapshot, KurobbsConfig, SNAPSHOT_SCHEMA_VERSION, config_path, load_config, load_snapshot,
-    save_config, save_snapshot, snapshot_dir, snapshot_path, unix_now,
+    DailySnapshot, KurobbsConfig, SNAPSHOT_SCHEMA_VERSION, config_path, load_config,
+    load_sign_in_record, load_snapshot, local_date_string, local_month_string, save_config,
+    save_sign_in_record, save_snapshot, sign_in_path, signed_on, snapshot_dir, snapshot_path,
+    unix_now,
 };
 use ww_launcher::kurobbs::http::ReqwestTransport;
 use ww_launcher::kurobbs::login::run_login_server;
@@ -38,7 +40,52 @@ pub(crate) fn execute_kurobbs(
         KurobbsCmd::Daily { role } => execute_daily(&path, role, io),
         KurobbsCmd::Sync { role } => execute_sync(&path, role, io),
         KurobbsCmd::Icons { prune } => execute_icons(&path, prune),
+        KurobbsCmd::SignIn => execute_signin(&path, io),
     }
+}
+
+struct SelectedRole {
+    role_id: String,
+    server_id: String,
+    role_name: String,
+    role_count: Option<usize>,
+}
+
+fn ensure_account(
+    client: &KuroClient<'_>,
+    config: &mut KurobbsConfig,
+    path: &std::path::Path,
+    requested_role: Option<&str>,
+) -> Result<SelectedRole, CliError> {
+    let configured = match requested_role {
+        Some(role_id) => config.role_id == role_id && !config.server_id.trim().is_empty(),
+        None => !config.role_id.trim().is_empty() && !config.server_id.trim().is_empty(),
+    };
+    let mut role_count = None;
+    if !configured {
+        let roles = client.role_list(&config.token).map_err(runtime)?;
+        role_count = Some(roles.len());
+        let picked = match requested_role {
+            Some(role_id) => find_wuwa_role(&roles, role_id)
+                .cloned()
+                .ok_or_else(|| runtime(KuroError::RoleNotFound(role_id.to_string())))?,
+            None => pick_wuwa_role(&roles)
+                .cloned()
+                .ok_or_else(|| runtime(KuroError::NoRole))?,
+        };
+        config.select_role(&picked);
+        config.updated_at = unix_now();
+        save_config(path, config).map_err(config_error)?;
+    }
+    let account = config
+        .selected_account()
+        .ok_or_else(|| runtime(KuroError::NoRole))?;
+    Ok(SelectedRole {
+        role_id: account.role_id.to_string(),
+        server_id: account.server_id.to_string(),
+        role_name: account.role_name.to_string(),
+        role_count,
+    })
 }
 
 fn execute_login(
@@ -123,49 +170,26 @@ fn execute_status(path: &std::path::Path) -> Result<Value, CliError> {
     Ok(value)
 }
 
-struct ResolvedAccount {
-    role_id: String,
-    server_id: String,
-    selected_role: Value,
-}
-
-fn resolve_account(
-    config: &mut KurobbsConfig,
+fn execute_daily(
     path: &std::path::Path,
-    client: &KuroClient<'_>,
     role: Option<String>,
     io: &CliIo<'_>,
-) -> Result<ResolvedAccount, CliError> {
+) -> Result<Value, CliError> {
+    let mut config = load_config(path)
+        .map_err(config_error)?
+        .filter(KurobbsConfig::has_token)
+        .ok_or_else(|| runtime(KuroError::NotLoggedIn))?;
+    let transport = ReqwestTransport::new(Duration::from_secs(HTTP_TIMEOUT_SECS))
+        .map_err(|error| CliError::runtime(format!("无法初始化 HTTP 客户端：{error}")))?;
+    let client = KuroClient::new(&transport);
     let requested_role = role.map(|value| value.trim().to_string());
-    let configured = match &requested_role {
-        Some(role_id) => config.role_id == *role_id && !config.server_id.trim().is_empty(),
-        None => !config.role_id.trim().is_empty() && !config.server_id.trim().is_empty(),
-    };
-    let mut role_count = None;
-    if !configured {
-        let roles = client.role_list(&config.token).map_err(runtime)?;
-        role_count = Some(roles.len());
-        let picked = match &requested_role {
-            Some(role_id) => find_wuwa_role(&roles, role_id)
-                .cloned()
-                .ok_or_else(|| runtime(KuroError::RoleNotFound(role_id.clone())))?,
-            None => pick_wuwa_role(&roles)
-                .cloned()
-                .ok_or_else(|| runtime(KuroError::NoRole))?,
-        };
-        config.select_role(&picked);
-        config.updated_at = unix_now();
-        save_config(path, config).map_err(config_error)?;
-    }
-    let account = config
-        .selected_account()
-        .ok_or_else(|| runtime(KuroError::NoRole))?;
+    let selected = ensure_account(&client, &mut config, path, requested_role.as_deref())?;
     let selected_role = json!({
-        "role_id": account.role_id,
-        "role_name": account.role_name,
-        "server_id": account.server_id,
+        "role_id": selected.role_id,
+        "role_name": selected.role_name,
+        "server_id": selected.server_id,
     });
-    let message = match role_count {
+    let message = match selected.role_count {
         Some(count) if count > 1 => format!(
             "账号下有 {count} 个鸣潮角色，使用 {}（role_id={}）",
             config.role_name, config.role_id
@@ -176,32 +200,8 @@ fn resolve_account(
         ),
     };
     io.log("info", &message);
-    Ok(ResolvedAccount {
-        role_id: account.role_id.to_string(),
-        server_id: account.server_id.to_string(),
-        selected_role,
-    })
-}
-
-fn load_logged_in_config(path: &std::path::Path) -> Result<KurobbsConfig, CliError> {
-    load_config(path)
-        .map_err(config_error)?
-        .filter(KurobbsConfig::has_token)
-        .ok_or_else(|| runtime(KuroError::NotLoggedIn))
-}
-
-fn execute_daily(
-    path: &std::path::Path,
-    role: Option<String>,
-    io: &CliIo<'_>,
-) -> Result<Value, CliError> {
-    let mut config = load_logged_in_config(path)?;
-    let transport = ReqwestTransport::new(Duration::from_secs(HTTP_TIMEOUT_SECS))
-        .map_err(|error| CliError::runtime(format!("无法初始化 HTTP 客户端：{error}")))?;
-    let client = KuroClient::new(&transport);
-    let account = resolve_account(&mut config, path, &client, role, io)?;
-    let role_id = account.role_id;
-    let server_id = account.server_id;
+    let role_id = selected.role_id;
+    let server_id = selected.server_id;
     let mut b_at = config.b_at.clone();
     let daily = fetch_daily_with_refresh(&client, &config.token, &mut b_at, &role_id, &server_id)
         .map_err(runtime)?;
@@ -227,8 +227,138 @@ fn execute_daily(
     value.insert("fetched_at".into(), json!(fetched_at));
     value.insert("schema_version".into(), json!(SNAPSHOT_SCHEMA_VERSION));
     value.insert("cache_path".into(), json!(cache_path.display().to_string()));
-    value.insert("selected_role".into(), account.selected_role);
+    value.insert("selected_role".into(), selected_role);
     Ok(Value::Object(value))
+}
+
+fn execute_signin(path: &std::path::Path, io: &CliIo<'_>) -> Result<Value, CliError> {
+    let mut config = load_config(path)
+        .map_err(config_error)?
+        .filter(KurobbsConfig::has_token)
+        .ok_or_else(|| runtime(KuroError::NotLoggedIn))?;
+    let transport = ReqwestTransport::new(Duration::from_secs(HTTP_TIMEOUT_SECS))
+        .map_err(|error| CliError::runtime(format!("无法初始化 HTTP 客户端：{error}")))?;
+    let client = KuroClient::new(&transport);
+    let selected = ensure_account(&client, &mut config, path, None)?;
+    let now = unix_now();
+    let today = local_date_string(now);
+    let record_path = sign_in_path(&selected.role_id);
+    let mut record = load_sign_in_record(&record_path)
+        .map_err(config_error)?
+        .unwrap_or_default();
+    let cache_path = snapshot_path(&selected.role_id);
+    if signed_on(&record, &today) {
+        io.log("info", &format!("{} 今日已签到，跳过", selected.role_name));
+        return Ok(json!({
+            "signed": true,
+            "skipped": true,
+            "reason": "already_signed_today",
+            "date": today,
+            "role_id": selected.role_id,
+            "cache_path": cache_path.display().to_string(),
+        }));
+    }
+    let mut b_at = config.b_at.clone();
+    let status = client
+        .sign_in_status(
+            &config.token,
+            &mut b_at,
+            &selected.role_id,
+            &selected.server_id,
+        )
+        .and_then(|already| {
+            if already {
+                Ok(SignInResult::AlreadySigned)
+            } else {
+                let month = local_month_string(now);
+                client.sign_in(
+                    &config.token,
+                    &mut b_at,
+                    &selected.role_id,
+                    &selected.server_id,
+                    &month,
+                )
+            }
+        });
+    let status = match status {
+        Ok(status) => status,
+        Err(error) => {
+            if b_at != config.b_at {
+                config.b_at = b_at;
+                config.updated_at = unix_now();
+                let _ = save_config(path, &config);
+            }
+            record.last_attempt_at = now;
+            record.last_error = Some(error.to_string());
+            let _ = save_sign_in_record(&record_path, &record);
+            return Err(runtime(error));
+        }
+    };
+    record.last_sign_date = today.clone();
+    record.last_attempt_at = now;
+    record.last_error = None;
+    save_sign_in_record(&record_path, &record).map_err(config_error)?;
+    if b_at != config.b_at {
+        config.b_at = b_at.clone();
+        config.updated_at = unix_now();
+        save_config(path, &config).map_err(config_error)?;
+    }
+
+    let mut b_at = config.b_at.clone();
+    let mut snapshot_updated = false;
+    let mut daily_error = None;
+    match fetch_daily_with_refresh(
+        &client,
+        &config.token,
+        &mut b_at,
+        &selected.role_id,
+        &selected.server_id,
+    ) {
+        Ok(daily) => {
+            config.b_at = b_at;
+            config.updated_at = unix_now();
+            save_config(path, &config).map_err(config_error)?;
+            let fetched_at = unix_now();
+            let snapshot = DailySnapshot {
+                schema_version: SNAPSHOT_SCHEMA_VERSION,
+                fetched_at,
+                role_id: selected.role_id.clone(),
+                server_id: selected.server_id.clone(),
+                data: daily,
+            };
+            save_snapshot(&cache_path, &snapshot).map_err(config_error)?;
+            snapshot_updated = true;
+        }
+        Err(error) => {
+            let message = format!("已签到但刷新每日数据失败：{error}");
+            record.last_error = Some(message.clone());
+            let _ = save_sign_in_record(&record_path, &record);
+            daily_error = Some(message);
+        }
+    }
+    let status_text = match status {
+        SignInResult::Signed => "signed",
+        SignInResult::AlreadySigned => "already_signed",
+    };
+    io.log(
+        "info",
+        &format!("{} 签到状态：{status_text}", selected.role_name),
+    );
+    let mut value = json!({
+        "signed": true,
+        "skipped": false,
+        "status": status_text,
+        "date": today,
+        "role_id": selected.role_id,
+        "cache_path": cache_path.display().to_string(),
+        "snapshot_updated": snapshot_updated,
+    });
+    if let Some(error) = daily_error
+        && let Some(object) = value.as_object_mut()
+    {
+        object.insert("daily_error".into(), json!(error));
+    }
+    Ok(value)
 }
 
 fn execute_sync(
@@ -236,13 +366,33 @@ fn execute_sync(
     role: Option<String>,
     io: &CliIo<'_>,
 ) -> Result<Value, CliError> {
-    let mut config = load_logged_in_config(path)?;
+    let mut config = load_config(path)
+        .map_err(config_error)?
+        .filter(KurobbsConfig::has_token)
+        .ok_or_else(|| runtime(KuroError::NotLoggedIn))?;
     let transport = ReqwestTransport::new(Duration::from_secs(HTTP_TIMEOUT_SECS))
         .map_err(|error| CliError::runtime(format!("无法初始化 HTTP 客户端：{error}")))?;
     let client = KuroClient::new(&transport);
-    let account = resolve_account(&mut config, path, &client, role, io)?;
-    let role_id = account.role_id;
-    let server_id = account.server_id;
+    let requested_role = role.map(|value| value.trim().to_string());
+    let selected = ensure_account(&client, &mut config, path, requested_role.as_deref())?;
+    let selected_role = json!({
+        "role_id": selected.role_id,
+        "role_name": selected.role_name,
+        "server_id": selected.server_id,
+    });
+    let message = match selected.role_count {
+        Some(count) if count > 1 => format!(
+            "账号下有 {count} 个鸣潮角色，使用 {}（role_id={}）",
+            config.role_name, config.role_id
+        ),
+        _ => format!(
+            "使用角色 {}（role_id={}）",
+            config.role_name, config.role_id
+        ),
+    };
+    io.log("info", &message);
+    let role_id = selected.role_id;
+    let server_id = selected.server_id;
     let mut b_at = config.b_at.clone();
     let out_dir = snapshot_dir(&role_id);
     let report = sync_snapshots(
@@ -269,7 +419,7 @@ fn execute_sync(
         _ => Map::new(),
     };
     value.insert("cache_dir".into(), json!(out_dir.display().to_string()));
-    value.insert("selected_role".into(), account.selected_role);
+    value.insert("selected_role".into(), selected_role);
     value.insert(
         "icons".into(),
         json!({
@@ -302,7 +452,10 @@ fn execute_icons(path: &std::path::Path, prune: bool) -> Result<Value, CliError>
             "kept": outcome.kept,
         }));
     }
-    let config = load_logged_in_config(path)?;
+    let config = load_config(path)
+        .map_err(config_error)?
+        .filter(KurobbsConfig::has_token)
+        .ok_or_else(|| runtime(KuroError::NotLoggedIn))?;
     let account = config.selected_account().ok_or_else(|| {
         CliError::runtime("尚未选择库街区角色，请先运行 kurobbs daily 或 kurobbs sync")
     })?;

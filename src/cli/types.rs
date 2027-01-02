@@ -97,6 +97,7 @@ impl Command {
             Self::Kurobbs(KurobbsCmd::Daily { .. }) => "kurobbs.daily",
             Self::Kurobbs(KurobbsCmd::Sync { .. }) => "kurobbs.sync",
             Self::Kurobbs(KurobbsCmd::Icons { .. }) => "kurobbs.icons",
+            Self::Kurobbs(KurobbsCmd::SignIn) => "kurobbs.signin",
             Self::Doctor => "doctor",
             Self::Paths { .. } => "paths",
             Self::SelfUpdate { .. } => "self-update",
@@ -257,6 +258,7 @@ pub(crate) enum KurobbsCmd {
     Daily { role: Option<String> },
     Sync { role: Option<String> },
     Icons { prune: bool },
+    SignIn,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

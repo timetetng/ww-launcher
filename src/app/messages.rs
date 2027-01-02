@@ -167,6 +167,24 @@ impl LauncherView {
                 }
                 cx.notify();
             }
+            UiMessage::KurobbsSignIn { manual, result } => {
+                self.stats_sign_in_busy = false;
+                match result {
+                    Ok(()) => {
+                        if manual {
+                            self.push_log("kurobbs", "success", "库街区签到完成");
+                            self.notify_ok("库街区签到完成");
+                        }
+                        self.refresh_stats(cx);
+                    }
+                    Err(error) => {
+                        if manual {
+                            self.push_log("kurobbs", "error", format!("签到失败：{error}"));
+                            self.notify_error(format!("签到失败：{error}"));
+                        }
+                    }
+                }
+            }
             UiMessage::RuntimeLog(line) => {
                 self.push_log("runtime", "info", line);
             }

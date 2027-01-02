@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 use super::model::{DailyData, GameRole};
 
@@ -124,6 +125,18 @@ fn default_schema_version() -> u32 {
     SNAPSHOT_SCHEMA_VERSION
 }
 
+pub fn sign_in_path(role_id: &str) -> PathBuf {
+    sign_in_path_in(&data_home(), role_id)
+}
+
+pub(crate) fn sign_in_path_in(data_root: &Path, role_id: &str) -> PathBuf {
+    data_root
+        .join("ww-launcher")
+        .join("kurobbs")
+        .join(role_id)
+        .join("sign_in.json")
+}
+
 fn data_home() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
         .filter(|value| !value.is_empty())
@@ -143,6 +156,31 @@ pub fn unix_now() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or_default()
+}
+
+pub fn local_offset(epoch: i64) -> Option<OffsetDateTime> {
+    let utc = OffsetDateTime::from_unix_timestamp(epoch).ok()?;
+    let offset = time::UtcOffset::local_offset_at(utc).unwrap_or(time::UtcOffset::UTC);
+    Some(utc.to_offset(offset))
+}
+
+pub fn local_date_string(epoch: i64) -> String {
+    let Some(local) = local_offset(epoch) else {
+        return "1970-01-01".into();
+    };
+    format!(
+        "{:04}-{:02}-{:02}",
+        local.year(),
+        u8::from(local.month()),
+        local.day()
+    )
+}
+
+pub fn local_month_string(epoch: i64) -> String {
+    let Some(local) = local_offset(epoch) else {
+        return "01".into();
+    };
+    format!("{:02}", u8::from(local.month()))
 }
 
 pub fn load_config(path: &Path) -> Result<Option<KurobbsConfig>, String> {
@@ -181,6 +219,46 @@ pub fn save_config(path: &Path, config: &KurobbsConfig) -> Result<(), String> {
     permissions.set_mode(0o600);
     fs::set_permissions(path, permissions)
         .map_err(|error| format!("无法设置库街区配置权限 {}：{error}", path.display()))?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInRecord {
+    #[serde(default)]
+    pub last_sign_date: String,
+    #[serde(default)]
+    pub last_attempt_at: i64,
+    #[serde(default)]
+    pub last_error: Option<String>,
+}
+
+pub fn signed_on(record: &SignInRecord, date: &str) -> bool {
+    record.last_sign_date == date
+}
+
+pub fn load_sign_in_record(path: &Path) -> Result<Option<SignInRecord>, String> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("无法读取签到记录 {}：{error}", path.display())),
+    };
+    let record: SignInRecord =
+        serde_json::from_str(&text).map_err(|_| format!("签到记录格式错误：{}", path.display()))?;
+    Ok(Some(record))
+}
+
+pub fn save_sign_in_record(path: &Path, record: &SignInRecord) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("无法创建签到记录目录 {}：{error}", parent.display()))?;
+    }
+    let text = serde_json::to_string_pretty(record)
+        .map_err(|error| format!("无法序列化签到记录：{error}"))?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, text)
+        .map_err(|error| format!("无法写入签到记录 {}：{error}", tmp.display()))?;
+    fs::rename(&tmp, path)
+        .map_err(|error| format!("无法更新签到记录 {}：{error}", path.display()))?;
     Ok(())
 }
 

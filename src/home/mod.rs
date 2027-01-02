@@ -152,6 +152,7 @@ fn panel_button(
 
 mod activity;
 mod progress;
+mod stamina;
 mod stats_page;
 mod status;
 

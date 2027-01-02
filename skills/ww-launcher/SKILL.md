@@ -88,6 +88,7 @@ kurobbs status
 kurobbs daily [--role ROLE_ID]
 kurobbs sync [--role ROLE_ID]
 kurobbs icons [--prune]
+kurobbs signin
 
 doctor
 paths [--open [KEY]]
@@ -215,6 +216,7 @@ ww-launcher --json kurobbs daily
 ww-launcher --json kurobbs sync
 ww-launcher --json kurobbs icons
 ww-launcher --json kurobbs icons --prune
+ww-launcher --json kurobbs signin
 ```
 
 - `kurobbs login` 默认启动 127.0.0.1 临时 HTTP 登录页，url 通过 stderr 日志输出（`请在浏览器打开：http://127.0.0.1:<port>/`），用户在浏览器用手机号 + 验证码或手动粘贴 token 完成登录后命令返回；最长等待 180 秒，超时报运行错误。这是唯一会等待交互的命令，agent 非交互场景优先用 `kurobbs login --token <token>`。
@@ -223,6 +225,7 @@ ww-launcher --json kurobbs icons --prune
 - `kurobbs daily [--role ROLE_ID]` 拉取 `/gamer/widget/game3/getData` 每日数据（无角色信息或显式指定 `--role` 时先用 `/gamer/role/list` 解析，默认优先 `isDefault=true` 的鸣潮角色），b-at 为空或返回 10903 时自动调 `/aki/roleBox/requestToken` 刷新并重试一次；220 提示重新登录，data.geeTest=true 提示去网页人工完成极验。成功返回每日字段（`energyData`、`livenessData`、`storeEnergyData`、`battlePassData`、`towerData`、`slashTowerData`、`weeklyData`、`weeklyRougeData`、`newTowerData`、`weeklyFrameData`、`activityData`、`serverTime`、`serverName`、`signInUrl`、`downloadUrl` 等）以及 `fetched_at`、`schema_version`、`cache_path`、`selected_role`（`role_id`/`role_name`/`server_id`）；stderr 日志会输出实际使用的角色；配置保存当前选中账号，快照按账号写入 `~/.local/share/ww-launcher/kurobbs/<roleId>/daily.json`，切换账号互不覆盖。
 - `kurobbs sync [--role ROLE_ID]` 按同一账号解析规则抓取每日、深塔、海墟、矩阵与角色数据，分别写入 `~/.local/share/ww-launcher/kurobbs/<roleId>/{daily,tower,slash,matrix,role}.json`。每个快照均为 `{schema_version, fetched_at, role_id, server_id, data}`；`tower.json` 的 `data.difficultyList` 只保留 `difficulty == 3` 或 `difficultyName == "深境区"` 的分区。成功返回 `schema_version`、`role_id`、`server_id`、`fetched_at`、`cache_dir`、`selected_role`、`resources` 数组（每项含 `name`、`path`、`code`、`bytes`、`ok`、`error`）和 `icons`（`requested`/`downloaded`/`skipped`/`failed`/`missing` 计数）；抓取后会顺带预热当前账号图标缓存。任一资源抓取失败时仍写入成功项但命令以运行错误退出。
 - `kurobbs icons [--prune]`：不带 `--prune` 时按当前选中账号的最新快照收集角色头像、信物、深塔层背景、每日组件与活动图等图标，增量更新 `~/.local/share/ww-launcher/cache/icons/`（所有账号共用，按文件名共享）并返回 `role_id`、`cache_dir`、`manifest`、`requested`、`downloaded`、`skipped`、`failed`、`missing`。`--prune` 清理 `manifest.json` 中超过 30 天的过期条目及其对应缓存文件，返回 `cache_dir`、`manifest`、`pruned`、`kept`，不删除 manifest 之外的文件。`manifest.json` 记录每个图标的源 URL、大小、抓取时间与失败时间；缺失、URL 变化、文件大小不符、超过 30 天或失败退避满 24 小时才重新下载，均先写 `.part` 再原子替换，未变化的条目跳过。
+- `kurobbs signin` 对当前账号执行库街区签到：先用 `/encourage/signIn/initSignInV2` 查询今日状态，未签时调用 `/encourage/signIn/v2`，b-at 为空或返回 10903 时自动刷新并重试一次；本地按日期记录在 `~/.local/share/ww-launcher/kurobbs/<roleId>/sign_in.json`，同一天再次执行直接跳过。返回 `signed`、`skipped`、`status`（`signed`/`already_signed`）、`date`、`role_id`、`cache_path`、`snapshot_updated`，刷新快照失败时附带 `daily_error`。GUI 启动时在已登录且今日未签时自动调用，失败静默记录；体力详情弹窗提供手动签到按钮。
 
 ### 后端与调试
 

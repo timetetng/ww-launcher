@@ -261,7 +261,12 @@ impl LauncherView {
         }
         self.tier_open = false;
         match page {
-            Page::Home => self.refresh_status(cx),
+            Page::Home => {
+                self.refresh_status(cx);
+                if self.stats.is_none() {
+                    self.refresh_stats(cx);
+                }
+            }
             Page::Install => {
                 self.refresh_setup(cx);
                 self.refresh_resources(cx);
