@@ -5,10 +5,17 @@ impl LauncherView {
         let tabs = [
             (SettingsTab::Appearance, "外观", AppIcon::Moon),
             (SettingsTab::Runtime, "启动环境", AppIcon::Terminal),
+            (SettingsTab::Kurobbs, "库街区", AppIcon::Star),
             (SettingsTab::Maintenance, "维护", AppIcon::HardDrive),
             (SettingsTab::Config, "ww-manager", AppIcon::ToolSliders),
             (SettingsTab::About, "关于", AppIcon::Info),
         ];
+        let show_bind_banner = self.settings_tab != SettingsTab::Kurobbs
+            && !self
+                .kurobbs_login
+                .config
+                .as_ref()
+                .is_some_and(|config| config.has_token());
         div()
             .flex()
             .flex_col()
@@ -61,6 +68,9 @@ impl LauncherView {
                             }),
                     ),
             )
+            .when(show_bind_banner, |view| {
+                view.child(self.render_kurobbs_bind_banner(t, cx))
+            })
             .child(self.render_settings_tab_content(t, cx))
     }
 
@@ -135,6 +145,7 @@ impl LauncherView {
         match tab {
             SettingsTab::Appearance => self.render_appearance_settings(t, cx).into_any_element(),
             SettingsTab::Runtime => self.render_runtime_settings(t, cx).into_any_element(),
+            SettingsTab::Kurobbs => self.render_kurobbs_login_settings(t, cx).into_any_element(),
             SettingsTab::Maintenance => self.render_maintenance_settings(t, cx).into_any_element(),
             SettingsTab::Config => self.render_ww_config(t, cx).into_any_element(),
             SettingsTab::About => self.render_about_settings(t, cx).into_any_element(),

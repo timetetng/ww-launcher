@@ -48,6 +48,11 @@ impl LauncherView {
         };
         let status_busy = false;
         let text_input = cx.new(|cx| InputState::new(window, cx));
+        let kurobbs_token_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("粘贴库街区 token")
+                .masked(true)
+        });
         let onboarding_input = cx.new(|cx| InputState::new(window, cx));
         let font_search = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe(&font_search, |_: &mut Self, _, _: &InputEvent, cx| {
@@ -158,6 +163,12 @@ impl LauncherView {
         .detach();
         let settings_tab = SettingsTab::Appearance;
         sync_fonts(&settings);
+        let (kurobbs_config, kurobbs_config_error) = match ww_launcher::kurobbs::config::load_config(
+            &ww_launcher::kurobbs::config::config_path(&crate::model::settings_path()),
+        ) {
+            Ok(config) => (config, None),
+            Err(error) => (None, Some(error)),
+        };
 
         let builtin_count = builtin_wallpapers.len();
         let mut view = Self {
@@ -214,8 +225,15 @@ impl LauncherView {
             stats_abyss_open: false,
             stats_icons_busy: false,
             stats_busy: false,
+            stats_reload_pending: false,
             stats_sync_busy: false,
             stats_sign_in_busy: false,
+            kurobbs_login: KurobbsLoginState {
+                config: kurobbs_config,
+                config_error: kurobbs_config_error,
+                ..Default::default()
+            },
+            kurobbs_token_input,
             selected_clean: Vec::new(),
             log_lookup: None,
             status_busy,

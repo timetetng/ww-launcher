@@ -86,6 +86,7 @@ fn setting_row(
 }
 
 mod appearance;
+mod kurobbs_login;
 mod maintenance;
 mod runtime;
 mod view;

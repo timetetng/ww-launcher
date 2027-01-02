@@ -27,7 +27,10 @@ use super::config::{
     snapshot_path, snapshot_path_in,
 };
 use super::http::{HttpRequest, Transport, decode_form, encode_form};
-use super::login::{handle_login_http, run_login_server};
+use super::login::{
+    LOGIN_CANCELLED, apply_accounts, fetch_accounts, handle_login_http, logout, masked_token,
+    run_login_server, run_login_server_with_cancel, save_token, switch_account,
+};
 use super::model::{DailyData, GameRole};
 use super::score::{
     EchoScore, EchoWeights, PanelScoreParams, PanelStats, StatProp, config_code, echo_grade,
@@ -695,6 +698,119 @@ fn login_server_receives_callback_over_local_http() {
         assert!(response.starts_with("HTTP/1.1 200"));
         let token = handle.join().unwrap().unwrap();
         assert_eq!(token, "callback-token");
+    });
+}
+
+#[test]
+fn login_token_save_fetch_accounts_switch_and_logout() {
+    let dir = temp_dir("login-accounts");
+    let settings = dir.join("settings.json");
+    let path = config_path(&settings);
+    assert!(save_token(&path, "   ").unwrap_err().contains("不能为空"));
+    assert!(!path.exists());
+
+    let saved = save_token(&path, "  secret-token  ").unwrap();
+    assert_eq!(saved.token, "secret-token");
+    assert!(saved.has_token());
+    assert!(!format!("{saved:?}").contains("secret-token"));
+    let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    assert_eq!(masked_token(&saved.token), "••••••••");
+    assert!(!masked_token(&saved.token).contains("secret"));
+    assert_eq!(masked_token("  "), "未绑定");
+
+    let transport = MockTransport::new(|request| {
+        assert!(request.url.ends_with("/gamer/role/list"));
+        assert_eq!(header(request, "token"), Some("secret-token"));
+        Ok(ROLE_LIST_FIXTURE.to_string())
+    });
+    let (mut config, roles) = fetch_accounts(&path, &transport).unwrap();
+    assert_eq!(roles.len(), 2);
+    let account = config.selected_account().unwrap();
+    assert_eq!(account.role_id, "100000002");
+    assert_eq!(account.server_id, "76402e5b20be2c39f095a152090afddc");
+    assert_eq!(account.role_name, "漂泊者");
+    assert!(config.b_at.is_empty());
+
+    // 切换账号写入 selected_account，且派生 b-at 失效。
+    config.b_at = "old-bat".into();
+    save_config(&path, &config).unwrap();
+    let switched = switch_account(&path, &roles[1]).unwrap();
+    assert_eq!(switched.role_id, "100000003");
+    assert_eq!(switched.role_name, "守岸人");
+    assert!(switched.b_at.is_empty());
+    let loaded = load_config(&path).unwrap().unwrap();
+    assert_eq!(loaded.role_id, "100000003");
+    assert_eq!(loaded.server_id, roles[1].server_id);
+
+    // 再次读取列表保留已选角色，不被默认角色覆盖。
+    let (config, _) = fetch_accounts(&path, &transport).unwrap();
+    assert_eq!(config.role_id, "100000003");
+    let unchanged = switch_account(&path, &roles[1]).unwrap();
+    assert_eq!(unchanged.role_id, "100000003");
+
+    // 缺少 roleId/serverId 的角色拒绝写入。
+    let bad = GameRole {
+        game_id: 3,
+        role_id: String::new(),
+        ..Default::default()
+    };
+    assert!(switch_account(&path, &bad).unwrap_err().contains("roleId"));
+
+    let logged_out = logout(&path).unwrap();
+    assert!(!logged_out.has_token());
+    assert!(logged_out.b_at.is_empty());
+    assert!(logged_out.role_id.is_empty());
+    assert!(logged_out.server_id.is_empty());
+    let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    let loaded = load_config(&path).unwrap().unwrap();
+    assert!(!loaded.has_token());
+    assert!(
+        fetch_accounts(&path, &transport)
+            .unwrap_err()
+            .contains("未绑定")
+    );
+
+    // 旧 token 的账号结果不能复活已退出的 token，也不能覆盖新 token。
+    assert!(
+        apply_accounts(&path, "secret-token-value", &roles)
+            .unwrap_err()
+            .contains("未绑定")
+    );
+    save_token(&path, "new-token").unwrap();
+    let stale = apply_accounts(&path, "secret-token-value", &roles).unwrap_err();
+    assert!(stale.contains("已变化"));
+    let loaded = load_config(&path).unwrap().unwrap();
+    assert_eq!(loaded.token, "new-token");
+    assert!(loaded.role_id.is_empty());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn login_server_can_be_cancelled() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let transport = MockTransport::new(|_| Ok(json!({"code": 0, "data": {}}).to_string()));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (url_tx, url_rx) = std::sync::mpsc::channel::<String>();
+    std::thread::scope(|scope| {
+        let cancel_thread = cancel.clone();
+        let handle = scope.spawn(move || {
+            let mut on_ready = |url: &str| {
+                url_tx.send(url.to_string()).unwrap();
+            };
+            run_login_server_with_cancel(
+                &transport,
+                Duration::from_secs(5),
+                &cancel_thread,
+                &mut on_ready,
+            )
+        });
+        let _url = url_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        cancel.store(true, Ordering::SeqCst);
+        let error = handle.join().unwrap().unwrap_err();
+        assert_eq!(error, LOGIN_CANCELLED);
     });
 }
 

@@ -2,10 +2,133 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use super::api::KuroClient;
+use super::api::{KuroClient, pick_wuwa_role};
+use super::config::{KurobbsConfig, load_config, save_config, unix_now};
 use super::http::{Transport, decode_form};
+use super::model::GameRole;
+
+pub const LOGIN_CANCELLED: &str = "已取消登录";
+
+/// 界面展示用掩码，从不回显 token 内容。
+pub fn masked_token(token: &str) -> String {
+    if token.trim().is_empty() {
+        "未绑定".into()
+    } else {
+        "••••••••".into()
+    }
+}
+
+/// 保存手动填写的 token，并清空上一 token 的派生会话。
+pub fn save_token(config_path: &Path, token: &str) -> Result<KurobbsConfig, String> {
+    let token = token.trim();
+    if token.is_empty() {
+        return Err("token 不能为空".into());
+    }
+    let mut config = load_config(config_path)?.unwrap_or_default();
+    config.token = token.to_string();
+    config.b_at.clear();
+    config.role_id.clear();
+    config.server_id.clear();
+    config.role_name.clear();
+    config.updated_at = unix_now();
+    save_config(config_path, &config)?;
+    Ok(config)
+}
+
+/// 当前选中角色仍在新列表中时保留；否则选择默认鸣潮角色。
+pub fn reconcile_selection(config: &mut KurobbsConfig, roles: &[GameRole]) -> bool {
+    if let Some(account) = config.selected_account() {
+        if let Some(role) = roles
+            .iter()
+            .find(|role| role.role_id == account.role_id && role.server_id == account.server_id)
+        {
+            if config.role_name != role.role_name {
+                config.role_name = role.role_name.clone();
+                config.updated_at = unix_now();
+                return true;
+            }
+            return false;
+        }
+    }
+    let Some(role) = pick_wuwa_role(roles) else {
+        return false;
+    };
+    config.select_role(role);
+    config.b_at.clear();
+    config.updated_at = unix_now();
+    true
+}
+
+/// 用指定 token 拉取账号列表，不写配置文件。
+pub fn fetch_roles(token: &str, transport: &dyn Transport) -> Result<Vec<GameRole>, String> {
+    KuroClient::new(transport)
+        .role_list(token)
+        .map_err(|error| error.to_string())
+}
+
+/// 将角色列表应用到当前配置；仅当配置中的 token 仍为本次请求使用的 token 时写入。
+pub fn apply_accounts(
+    config_path: &Path,
+    token: &str,
+    roles: &[GameRole],
+) -> Result<KurobbsConfig, String> {
+    let mut config = load_config(config_path)?
+        .filter(KurobbsConfig::has_token)
+        .ok_or_else(|| "尚未绑定库街区".to_string())?;
+    if config.token != token {
+        return Err("库街区登录状态已变化，请刷新账号列表".into());
+    }
+    if reconcile_selection(&mut config, roles) {
+        save_config(config_path, &config)?;
+    }
+    Ok(config)
+}
+
+/// 用当前 token 拉取账号列表，并在需要时写入默认选中账号。
+pub fn fetch_accounts(
+    config_path: &Path,
+    transport: &dyn Transport,
+) -> Result<(KurobbsConfig, Vec<GameRole>), String> {
+    let config = load_config(config_path)?
+        .filter(KurobbsConfig::has_token)
+        .ok_or_else(|| "尚未绑定库街区".to_string())?;
+    let roles = fetch_roles(&config.token, transport)?;
+    let config = apply_accounts(config_path, &config.token, &roles)?;
+    Ok((config, roles))
+}
+
+/// 切换当前选中的游戏角色，派生 b-at 随角色失效。
+pub fn switch_account(config_path: &Path, role: &GameRole) -> Result<KurobbsConfig, String> {
+    if role.role_id.trim().is_empty() || role.server_id.trim().is_empty() {
+        return Err("角色缺少 roleId 或 serverId".into());
+    }
+    let mut config = load_config(config_path)?
+        .filter(KurobbsConfig::has_token)
+        .ok_or_else(|| "尚未绑定库街区".to_string())?;
+    if config.role_id == role.role_id && config.server_id == role.server_id {
+        return Ok(config);
+    }
+    config.select_role(role);
+    config.b_at.clear();
+    config.updated_at = unix_now();
+    save_config(config_path, &config)?;
+    Ok(config)
+}
+
+/// 退出登录：清空 token 与全部派生的账号会话。
+pub fn logout(config_path: &Path) -> Result<KurobbsConfig, String> {
+    let mut config = load_config(config_path)?.unwrap_or_default();
+    config.token.clear();
+    config.clear_session();
+    config.b_at.clear();
+    config.updated_at = unix_now();
+    save_config(config_path, &config)?;
+    Ok(config)
+}
 
 pub enum LoginOutcome {
     Continue,
@@ -142,6 +265,17 @@ pub fn run_login_server(
     timeout: Duration,
     on_ready: &mut dyn FnMut(&str),
 ) -> Result<String, String> {
+    let cancel = AtomicBool::new(false);
+    run_login_server_with_cancel(transport, timeout, &cancel, on_ready)
+}
+
+/// 与 run_login_server 相同，但每一轮轮询检查取消标记，供 GUI 取消登录。
+pub fn run_login_server_with_cancel(
+    transport: &dyn Transport,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    on_ready: &mut dyn FnMut(&str),
+) -> Result<String, String> {
     let listener =
         TcpListener::bind("127.0.0.1:0").map_err(|error| format!("无法启动登录监听：{error}"))?;
     let port = listener
@@ -155,8 +289,11 @@ pub fn run_login_server(
         .map_err(|error| format!("无法设置登录监听模式：{error}"))?;
     let deadline = Instant::now() + timeout;
     loop {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(LOGIN_CANCELLED.into());
+        }
         if Instant::now() >= deadline {
-            return Err("登录超时，请重新运行 ww-launcher kurobbs login".into());
+            return Err("登录超时，请重试".into());
         }
         match listener.accept() {
             Ok((stream, _)) => {
