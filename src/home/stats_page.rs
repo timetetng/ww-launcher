@@ -1108,6 +1108,23 @@ impl LauncherView {
                     .gap(px(10.))
                     .child(
                         div()
+                            .id("stats-back")
+                            .size(px(28.))
+                            .rounded(px(2.))
+                            .border_1()
+                            .border_color(t.border)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(t.selected).border_color(t.accent))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.navigate(Page::Home, cx)
+                            }))
+                            .child(icon(AppIcon::ChevronLeft, 15., t.text_secondary)),
+                    )
+                    .child(
+                        div()
                             .font_family(SERIF)
                             .text_size(px(21.))
                             .font_weight(FontWeight::BOLD)
@@ -1149,48 +1166,15 @@ impl LauncherView {
                         )))
                     })
                     .when(logged_in, |bar| {
-                        let account = self
-                            .stats
-                            .as_ref()
-                            .map(|snapshot| snapshot.kurobbs.role_name.trim().to_string())
-                            .filter(|name| !name.is_empty())
-                            .unwrap_or_else(|| "已登录".to_string());
-                        bar.child(
-                            div()
-                                .ml(px(6.))
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(8.))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(4.))
-                                        .child(
-                                            div()
-                                                .text_size(px(10.5))
-                                                .text_color(t.text_muted)
-                                                .child("账号"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(11.5))
-                                                .text_color(t.text_secondary)
-                                                .child(account),
-                                        ),
-                                )
-                                .child(archive_button(
-                                    "stats-kurobbs-logout",
-                                    "登出",
-                                    t,
-                                    false,
-                                    cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.open_kurobbs_account_menu(cx)
-                                    }),
-                                )),
-                        )
+                        bar.child(div().ml(px(6.)).child(archive_button(
+                            "stats-kurobbs-logout",
+                            "登出",
+                            t,
+                            false,
+                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.open_kurobbs_account_menu(cx)
+                            }),
+                        )))
                     }),
             )
             .child(
