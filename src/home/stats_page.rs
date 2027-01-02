@@ -3320,7 +3320,6 @@ fn stamina_rows(t: Palette, data: &DailyData) -> Vec<gpui_kit::Div> {
             } else {
                 store.name.as_str()
             },
-            Some("存量"),
             format!("{}", store.cur),
             Some(format!("/{}", store.total)),
             None,
@@ -3334,7 +3333,6 @@ fn stamina_rows(t: Palette, data: &DailyData) -> Vec<gpui_kit::Div> {
         } else {
             data.liveness_data.name.as_str()
         },
-        Some("今日"),
         format!("{}", data.liveness_data.cur),
         Some(format!("/{}", data.liveness_data.total)),
         None,
@@ -3344,7 +3342,6 @@ fn stamina_rows(t: Palette, data: &DailyData) -> Vec<gpui_kit::Div> {
             t,
             weekly.img.as_deref(),
             &weekly.name,
-            None,
             format!("{}", weekly.cur),
             Some(format!("/{}", weekly.total)),
             None,
@@ -3355,7 +3352,6 @@ fn stamina_rows(t: Palette, data: &DailyData) -> Vec<gpui_kit::Div> {
             t,
             tower.img.as_deref(),
             &tower.name,
-            tower.time_pre_desc.as_deref(),
             format!("{}", tower.cur),
             Some(format!("/{}", tower.total)),
             None,
@@ -3366,7 +3362,6 @@ fn stamina_rows(t: Palette, data: &DailyData) -> Vec<gpui_kit::Div> {
             t,
             slash.img.as_deref(),
             &slash.name,
-            slash.time_pre_desc.as_deref(),
             format!("{}", slash.cur),
             Some(format!("/{}", slash.total)),
             None,
@@ -3381,7 +3376,6 @@ fn stamina_rows(t: Palette, data: &DailyData) -> Vec<gpui_kit::Div> {
             t,
             rouge.img.as_deref(),
             &name,
-            rouge.time_pre_desc.as_deref(),
             format!("{}", rouge.cur.unwrap_or(0)),
             Some(format!("/{}", rouge.total.unwrap_or(0))),
             None,
@@ -3392,7 +3386,6 @@ fn stamina_rows(t: Palette, data: &DailyData) -> Vec<gpui_kit::Div> {
             t,
             frame.img.as_deref(),
             &frame.name,
-            frame.time_pre_desc.as_deref(),
             format!("{}", frame.cur),
             Some(format!("/{}", frame.total)),
             None,
@@ -3403,7 +3396,6 @@ fn stamina_rows(t: Palette, data: &DailyData) -> Vec<gpui_kit::Div> {
             t,
             new_tower.img.as_deref(),
             &new_tower.name,
-            new_tower.time_pre_desc.as_deref(),
             format!("{}", new_tower.cur),
             (new_tower.total > 0).then(|| format!("/{}", new_tower.total)),
             None,
@@ -3485,7 +3477,6 @@ fn stamina_row(
     t: Palette,
     image_url: Option<&str>,
     name: &str,
-    hint: Option<&str>,
     value: String,
     suffix: Option<String>,
     plain: Option<&str>,
@@ -3520,26 +3511,11 @@ fn stamina_row(
         )
         .child(
             div()
-                .flex()
-                .flex_row()
-                .items_baseline()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .font_family(SERIF)
-                        .text_size(px(16.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(t.text)
-                        .child(name.to_string()),
-                )
-                .when_some(hint, |row, hint| {
-                    row.child(
-                        div()
-                            .text_size(px(10.5))
-                            .text_color(t.text_muted)
-                            .child(hint.to_string()),
-                    )
-                }),
+                .font_family(SERIF)
+                .text_size(px(16.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(t.text)
+                .child(name.to_string()),
         )
         .child(
             div()
