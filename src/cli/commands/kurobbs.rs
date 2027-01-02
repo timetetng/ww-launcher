@@ -11,7 +11,7 @@ use ww_launcher::kurobbs::config::{
     unix_now,
 };
 use ww_launcher::kurobbs::http::ReqwestTransport;
-use ww_launcher::kurobbs::login::run_login_server;
+use ww_launcher::kurobbs::login::run_login_server_with_settings;
 use ww_launcher::kurobbs::sync::sync_snapshots;
 
 use super::super::output::CliIo;
@@ -35,7 +35,7 @@ pub(crate) fn execute_kurobbs(
 ) -> Result<Value, CliError> {
     let path = config_path(&global.settings_path());
     match command {
-        KurobbsCmd::Login { token } => execute_login(&path, token, io),
+        KurobbsCmd::Login { token } => execute_login(&path, &global.settings_path(), token, io),
         KurobbsCmd::Status => execute_status(&path),
         KurobbsCmd::Daily { role } => execute_daily(&path, role, io),
         KurobbsCmd::Sync { role } => execute_sync(&path, role, io),
@@ -90,6 +90,7 @@ fn ensure_account(
 
 fn execute_login(
     path: &std::path::Path,
+    settings_path: &std::path::Path,
     token: Option<String>,
     io: &CliIo<'_>,
 ) -> Result<Value, CliError> {
@@ -107,9 +108,10 @@ fn execute_login(
             let mut on_ready = |url: &str| {
                 io.log("info", &format!("请在浏览器打开：{url}"));
             };
-            let token = run_login_server(
+            let token = run_login_server_with_settings(
                 &transport,
                 Duration::from_secs(LOGIN_TIMEOUT_SECS),
+                settings_path,
                 &mut on_ready,
             )
             .map_err(CliError::runtime)?;

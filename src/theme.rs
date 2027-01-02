@@ -333,12 +333,12 @@ pub fn parse_hex_color(text: &str) -> Option<[u8; 3]> {
     Some([r, g, b])
 }
 
-pub fn palette_from_rgb(rgb: [u8; 3]) -> Palette {
+pub fn theme_from_rgb(rgb: [u8; 3]) -> ThemeColors {
     let (hue, saturation, _) = rgb_to_hsl(rgb);
     let accent_hue = if saturation > 0.04 { hue } else { 195.0 };
     let accent_sat = clamp_f32(saturation.max(0.45), 0.45, 0.82);
     let base_sat = clamp_f32(saturation * 0.9, 0.18, 0.52);
-    let theme = ThemeColors {
+    ThemeColors {
         ink: hsl_to_rgb(accent_hue, base_sat, 0.045),
         ink1: hsl_to_rgb(accent_hue, base_sat, 0.062),
         ink2: hsl_to_rgb(accent_hue, base_sat, 0.085),
@@ -353,12 +353,19 @@ pub fn palette_from_rgb(rgb: [u8; 3]) -> Palette {
         mist3: hsl_to_rgb(accent_hue, 0.24, 0.72),
         gold: hsl_to_rgb(42.0, 0.55, 0.74),
         coral: hsl_to_rgb(6.0, 0.90, 0.82),
-    };
-    Palette::from_theme(&theme)
+    }
+}
+
+pub fn palette_from_rgb(rgb: [u8; 3]) -> Palette {
+    palette_from_theme(&theme_from_rgb(rgb))
+}
+
+pub fn fallback_theme() -> ThemeColors {
+    ThemeColors::default_dark()
 }
 
 pub fn fallback_palette() -> Palette {
-    Palette::from_theme(&ThemeColors::default_dark())
+    palette_from_theme(&fallback_theme())
 }
 
 pub fn builtin_theme(key: &str) -> Option<ThemeColors> {

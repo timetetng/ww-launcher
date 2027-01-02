@@ -28,8 +28,9 @@ use super::config::{
 };
 use super::http::{HttpRequest, Transport, decode_form, encode_form};
 use super::login::{
-    LOGIN_CANCELLED, apply_accounts, fetch_accounts, handle_login_http, logout, masked_token,
-    run_login_server, run_login_server_with_cancel, save_token, switch_account,
+    LOGIN_CANCELLED, LoginSession, WallpaperAsset, apply_accounts, fetch_accounts,
+    handle_login_http, handle_login_http_with_session, logout, masked_token, run_login_server,
+    run_login_server_with_cancel, save_token, switch_account,
 };
 use super::model::{DailyData, GameRole};
 use super::score::{
@@ -668,6 +669,167 @@ fn login_callback_via_h5_endpoint_returns_token() {
     let (response, token) = handle_login_http("POST", "/token", "token=manual%2Dtoken", &transport);
     assert_eq!(response.status, 200);
     assert_eq!(token.as_deref(), Some("manual-token"));
+}
+
+#[test]
+fn login_page_renders_theme_and_wallpaper_route() {
+    let theme = crate::theme::fallback_theme();
+    let transport = MockTransport::new(|_| Ok("{}".into()));
+    let mut session = LoginSession::with_parts(
+        &theme,
+        Some(WallpaperAsset {
+            content_type: "image/jpeg",
+            bytes: vec![1, 2, 3, 4],
+        }),
+        Duration::from_secs(60),
+    );
+    let (page, token) = handle_login_http_with_session("GET", "/", "", &transport, &mut session);
+    assert!(token.is_none());
+    assert_eq!(page.status, 200);
+    assert!(page.body.contains("#06131f"));
+    assert!(page.body.contains("#91ddd6"));
+    assert!(page.body.contains("#e7cb97"));
+    assert!(page.body.contains("viewport"));
+    assert!(page.body.contains("font-serif"));
+    assert!(page.body.contains("url('/wallpaper')"));
+    assert!(page.body.contains("has-wallpaper"));
+    assert!(page.body.contains("COOLDOWN_SECS = 60"));
+    assert!(page.body.contains(" 秒后重试"));
+    assert!(page.body.contains("登录成功"));
+    assert!(!page.body.contains("__INK__"));
+
+    let (wall, _) =
+        handle_login_http_with_session("GET", "/wallpaper", "", &transport, &mut session);
+    assert_eq!(wall.status, 200);
+    assert_eq!(wall.content_type, "image/jpeg");
+    let bytes = wall.to_bytes();
+    assert!(bytes.windows(4).any(|window| window == [1, 2, 3, 4]));
+
+    let mut fallback = LoginSession::with_parts(&theme, None, Duration::from_secs(60));
+    let (missing, _) =
+        handle_login_http_with_session("GET", "/wallpaper", "", &transport, &mut fallback);
+    assert_eq!(missing.status, 404);
+    let (page, _) = handle_login_http_with_session("GET", "/", "", &transport, &mut fallback);
+    assert!(!page.body.contains("url('/wallpaper')"));
+}
+
+#[test]
+fn login_session_reads_explicit_settings_path() {
+    let dir = temp_dir("login-settings-path");
+    let settings = dir.join("settings.json");
+    fs::write(
+        &settings,
+        r##"{"theme_mode":"custom","theme_color":"#FF0000","wallpaper":null}"##,
+    )
+    .unwrap();
+    let mut session = LoginSession::from_settings_path(&settings);
+    let transport = MockTransport::new(|_| Ok("{}".into()));
+    let (page, _) = handle_login_http_with_session("GET", "/", "", &transport, &mut session);
+    assert!(page.body.contains("#ff0000"));
+    assert!(!page.body.contains("url('/wallpaper')"));
+    assert!(page.body.contains("startCooldown(res.cooldown)"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn login_send_enforces_server_cooldown_and_expires() {
+    let transport =
+        MockTransport::new(|_| Ok(json!({"code": 0, "data": {"geeTest": false}}).to_string()));
+    let theme = crate::theme::fallback_theme();
+    let mut session = LoginSession::with_parts(&theme, None, Duration::from_secs(60));
+    let (first, _) = handle_login_http_with_session(
+        "POST",
+        "/send",
+        "mobile=13800138000&geeTestData=",
+        &transport,
+        &mut session,
+    );
+    assert!(first.body.contains("\"ok\":true"));
+    assert!(first.body.contains("\"cooldown\":60"));
+    let (second, _) = handle_login_http_with_session(
+        "POST",
+        "/send",
+        "mobile=13800138000&geeTestData=",
+        &transport,
+        &mut session,
+    );
+    assert!(second.body.contains("\"ok\":false"));
+    assert!(second.body.contains("秒后再试"));
+    assert!(second.body.contains("\"cooldown\""));
+    assert_eq!(transport.requests().len(), 1);
+
+    let mut short = LoginSession::with_parts(&theme, None, Duration::from_millis(20));
+    let (first, _) = handle_login_http_with_session(
+        "POST",
+        "/send",
+        "mobile=13800138000&geeTestData=",
+        &transport,
+        &mut short,
+    );
+    assert!(first.body.contains("\"ok\":true"));
+    std::thread::sleep(Duration::from_millis(40));
+    let (second, _) = handle_login_http_with_session(
+        "POST",
+        "/send",
+        "mobile=13800138000&geeTestData=",
+        &transport,
+        &mut short,
+    );
+    assert!(second.body.contains("\"ok\":true"));
+    assert_eq!(transport.requests().len(), 3);
+}
+
+#[test]
+fn login_send_and_login_errors_return_visible_messages() {
+    let transport = MockTransport::new(|request| {
+        if request.url.ends_with("/user/getSmsCodeForH5") {
+            return Ok(json!({"code": -1, "msg": "短信服务繁忙"}).to_string());
+        }
+        Ok(json!({"code": -1, "msg": "验证码错误"}).to_string())
+    });
+    let theme = crate::theme::fallback_theme();
+    let mut session = LoginSession::with_parts(&theme, None, Duration::from_secs(60));
+    let (invalid, _) = handle_login_http_with_session(
+        "POST",
+        "/send",
+        "mobile=1380013800&geeTestData=",
+        &transport,
+        &mut session,
+    );
+    assert!(invalid.body.contains("\"ok\":false"));
+    assert!(invalid.body.contains("11 位手机号"));
+    assert_eq!(transport.requests().len(), 0);
+
+    let (failed, _) = handle_login_http_with_session(
+        "POST",
+        "/send",
+        "mobile=13800138000&geeTestData=",
+        &transport,
+        &mut session,
+    );
+    assert!(failed.body.contains("\"ok\":false"));
+    assert!(failed.body.contains("短信服务繁忙"));
+    assert_eq!(transport.requests().len(), 1);
+    let (retry, _) = handle_login_http_with_session(
+        "POST",
+        "/send",
+        "mobile=13800138000&geeTestData=",
+        &transport,
+        &mut session,
+    );
+    assert!(retry.body.contains("\"ok\":false"));
+    assert_eq!(transport.requests().len(), 2);
+
+    let (login, token) = handle_login_http_with_session(
+        "POST",
+        "/login",
+        "mobile=13800138000&code=123456",
+        &transport,
+        &mut session,
+    );
+    assert!(token.is_none());
+    assert!(login.body.contains("\"ok\":false"));
+    assert!(login.body.contains("验证码错误"));
 }
 
 #[test]
