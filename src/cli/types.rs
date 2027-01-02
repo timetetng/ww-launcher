@@ -36,6 +36,7 @@ pub(crate) enum Command {
     Wallpaper(WallpaperCmd),
     Backend(BackendCmd),
     Kurobbs(KurobbsCmd),
+    Gacha(GachaCmd),
     Doctor,
     Paths { open: bool, target: Option<String> },
     SelfUpdate { check: bool },
@@ -98,6 +99,10 @@ impl Command {
             Self::Kurobbs(KurobbsCmd::Sync { .. }) => "kurobbs.sync",
             Self::Kurobbs(KurobbsCmd::Icons { .. }) => "kurobbs.icons",
             Self::Kurobbs(KurobbsCmd::SignIn) => "kurobbs.signin",
+            Self::Gacha(GachaCmd::Import { .. }) => "gacha.import",
+            Self::Gacha(GachaCmd::Url { .. }) => "gacha.url",
+            Self::Gacha(GachaCmd::Sync) => "gacha.sync",
+            Self::Gacha(GachaCmd::Stats) => "gacha.stats",
             Self::Doctor => "doctor",
             Self::Paths { .. } => "paths",
             Self::SelfUpdate { .. } => "self-update",
@@ -259,6 +264,14 @@ pub(crate) enum KurobbsCmd {
     Sync { role: Option<String> },
     Icons { prune: bool },
     SignIn,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum GachaCmd {
+    Import { file: String },
+    Url { url: String },
+    Sync,
+    Stats,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

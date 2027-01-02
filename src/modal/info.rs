@@ -148,4 +148,68 @@ impl LauncherView {
         )
         .into_any_element()
     }
+
+    pub(super) fn render_modal_gacha_url(
+        &self,
+        t: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        card(t)
+            .w(px(580.))
+            .bg(t.panel_strong)
+            .p(px(24.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .text_size(px(19.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.text)
+                    .child("粘贴抽卡记录链接"),
+            )
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .line_height(px(20.))
+                    .text_color(t.text_muted)
+                    .child("粘贴在游戏内打开抽卡记录时出现的链接，或包含 record_id、player_id、svr_id、gacha_type 的文本。将拉取全部卡池并合并进本地缓存。"),
+            )
+            .child(
+                div()
+                    .rounded(px(12.))
+                    .bg(t.input)
+                    .border_1()
+                    .border_color(t.border)
+                    .px(px(10.))
+                    .py(px(6.))
+                    .child(Input::new(&self.text_input).id("gacha-url-input").w_full()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(small_button(
+                        "gacha-url-cancel",
+                        "取消",
+                        ButtonKind::Outline,
+                        t,
+                        false,
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.close_modal(cx)),
+                    ))
+                    .child(small_button(
+                        "gacha-url-submit",
+                        "开始导入",
+                        ButtonKind::Filled,
+                        t,
+                        self.gacha_sync_busy,
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.submit_gacha_url(cx);
+                        }),
+                    )),
+            )
+            .into_any_element()
+    }
 }

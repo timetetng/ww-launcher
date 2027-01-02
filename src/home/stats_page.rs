@@ -9,6 +9,9 @@ use gpui_kit::{
 use time::{Date, Duration, OffsetDateTime, UtcOffset, Weekday};
 use ww_launcher::gacha::cache::load_cache;
 use ww_launcher::gacha::model::is_character_limited;
+use ww_launcher::gacha::service::{
+    SyncOutcome, default_cache_path, import_file, sync_url, sync_url_if_new,
+};
 use ww_launcher::gacha::stats::{GachaSummary, PoolStat, summarize as summarize_gacha};
 use ww_launcher::kurobbs::battle::{
     MatrixMode, MatrixReport, MatrixTeam, RoleData, SlashDifficulty, SlashHalf, SlashReport,
@@ -24,7 +27,7 @@ use ww_launcher::kurobbs::icon::{energy_icon_url, ensure_icon_cached, store_ener
 use ww_launcher::kurobbs::model::DailyData;
 
 use super::*;
-use crate::app::UiMessage;
+use crate::app::{Modal, UiMessage};
 use crate::fonts::{MONO, NUM, SERIF};
 use crate::stats::{self, Session, Summary, SystemTimeZone};
 use crate::ui_assets::{IconRequest, IconSources, collect_icon_requests, widget_icon_filename};
@@ -120,10 +123,7 @@ pub struct StatsSnapshot {
 }
 
 fn gacha_cache_path() -> PathBuf {
-    crate::runtime::data_home()
-        .join("ww-launcher")
-        .join("gacha")
-        .join("gacha_logs.json.gz")
+    default_cache_path()
 }
 
 fn load_gacha() -> Result<Option<GachaView>, String> {
@@ -262,6 +262,37 @@ fn weekday_label(weekday: Weekday) -> &'static str {
         Weekday::Friday => "周五",
         Weekday::Saturday => "周六",
         Weekday::Sunday => "周日",
+    }
+}
+
+fn sync_gacha_from_log(
+    client: ww_launcher::backend::BackendClient,
+    path: PathBuf,
+    force: bool,
+) -> Result<Option<SyncOutcome>, String> {
+    let value = client
+        .log(&path)
+        .map_err(|error| crate::model::friendly_error(&error))?;
+    let lookup = crate::model::LogLookup::from_value(&value)?;
+    let url = lookup.url.unwrap_or_default();
+    if !lookup.found || url.trim().is_empty() {
+        if force {
+            let reason = lookup
+                .reason
+                .as_deref()
+                .unwrap_or("未找到日志链接")
+                .to_string();
+            return Err(format!("未在游戏日志中找到抽卡记录链接：{reason}"));
+        }
+        return Ok(None);
+    }
+    let cache = default_cache_path();
+    if force {
+        sync_url(&cache, &url)
+            .map(Some)
+            .map_err(|error| error.to_string())
+    } else {
+        sync_url_if_new(&cache, &url).map_err(|error| error.to_string())
     }
 }
 
@@ -597,6 +628,117 @@ impl LauncherView {
         cx.notify();
     }
 
+    pub(crate) fn set_gacha_message(&mut self, ok: bool, message: String) {
+        self.gacha_message = Some((ok, message));
+    }
+
+    pub(crate) fn open_gacha_url_modal(
+        &mut self,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.text_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+        self.open_modal(Modal::GachaUrl, cx);
+    }
+
+    pub(crate) fn submit_gacha_url(&mut self, cx: &mut Context<Self>) {
+        let raw = self.text_input.read(cx).value().trim().to_string();
+        if raw.is_empty() {
+            self.set_gacha_message(false, "请输入抽卡记录链接".into());
+            cx.notify();
+            return;
+        }
+        if self.gacha_sync_busy || self.gacha_pick_busy {
+            return;
+        }
+        self.gacha_sync_busy = true;
+        self.modal = Modal::None;
+        let tx = self.ui_tx.clone();
+        thread::spawn(move || {
+            let cache = default_cache_path();
+            let result = sync_url(&cache, &raw)
+                .map(Some)
+                .map_err(|error| error.to_string());
+            let _ = tx.send(UiMessage::GachaSync {
+                manual: true,
+                result,
+            });
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn pick_gacha_file(&mut self, cx: &mut Context<Self>) {
+        if self.gacha_pick_busy || self.gacha_sync_busy {
+            return;
+        }
+        self.gacha_pick_busy = true;
+        let tx = self.ui_tx.clone();
+        thread::spawn(move || {
+            let result = match crate::wallpaper::pick_dialog_with_title("gacha", "选择抽卡记录文件")
+            {
+                Ok(Some(path)) => import_file(&path, &default_cache_path())
+                    .map(Some)
+                    .map_err(|error| error.to_string()),
+                Ok(None) => Ok(None),
+                Err(error) => Err(error),
+            };
+            let _ = tx.send(UiMessage::GachaImport(result));
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn manual_sync_gacha(&mut self, cx: &mut Context<Self>) {
+        if self.gacha_sync_busy || self.gacha_pick_busy {
+            return;
+        }
+        let Some(path) = self.effective_path() else {
+            self.set_gacha_message(false, "请先在设置或安装引导中选择游戏目录".into());
+            cx.notify();
+            return;
+        };
+        let Some(client) = self.backend.clone() else {
+            self.set_gacha_message(false, "后端 ww-manager 尚未就绪".into());
+            cx.notify();
+            return;
+        };
+        self.gacha_sync_busy = true;
+        let tx = self.ui_tx.clone();
+        thread::spawn(move || {
+            let result = sync_gacha_from_log(client, path, true);
+            let _ = tx.send(UiMessage::GachaSync {
+                manual: true,
+                result,
+            });
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn auto_sync_gacha(&mut self, cx: &mut Context<Self>) {
+        if self.gacha_sync_busy || self.gacha_pick_busy {
+            return;
+        }
+        let Some(path) = self.effective_path() else {
+            return;
+        };
+        let Some(client) = self.backend.clone() else {
+            return;
+        };
+        self.gacha_sync_busy = true;
+        self.last_gacha_auto_sync = Some(std::time::Instant::now());
+        let tx = self.ui_tx.clone();
+        thread::spawn(move || {
+            let result = sync_gacha_from_log(client, path, false);
+            let _ = tx.send(UiMessage::GachaSync {
+                manual: false,
+                result,
+            });
+        });
+        cx.notify();
+    }
+
     pub(crate) fn sync_kurobbs_stats(&mut self, cx: &mut Context<Self>) {
         if self.stats_sync_busy || self.stats_busy {
             return;
@@ -657,7 +799,7 @@ impl LauncherView {
         let header = self.render_stats_header(t, cx);
         let tabs = self.render_stats_tabs(t, cx);
         let body = match self.stats_tab {
-            StatsTab::Gacha => self.render_gacha(t),
+            StatsTab::Gacha => self.render_gacha(t, cx),
             StatsTab::Stamina => self.render_stamina(t),
             StatsTab::Abyss => self.render_abyss(t, cx),
             StatsTab::Slash => self.render_slash(t),
@@ -1070,7 +1212,72 @@ impl LauncherView {
         None
     }
 
-    fn render_gacha(&self, t: Palette) -> gpui_kit::Div {
+    fn render_gacha_toolbar(&self, t: Palette, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let busy = self.gacha_sync_busy || self.gacha_pick_busy;
+        let sync_label = if self.gacha_sync_busy {
+            "同步中…"
+        } else {
+            "立即同步"
+        };
+        let import_label = if self.gacha_pick_busy {
+            "导入中…"
+        } else {
+            "导入文件"
+        };
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.))
+            .pb(px(10.))
+            .border_b_1()
+            .border_color(t.border_soft)
+            .child(archive_button(
+                "gacha-import-file",
+                import_label,
+                t,
+                busy,
+                cx.listener(|this, _: &ClickEvent, _, cx| this.pick_gacha_file(cx)),
+            ))
+            .child(archive_button(
+                "gacha-import-url",
+                "粘贴 URL 导入",
+                t,
+                busy,
+                cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.open_gacha_url_modal(window, cx)
+                }),
+            ))
+            .child(archive_button(
+                "gacha-sync-now",
+                sync_label,
+                t,
+                busy,
+                cx.listener(|this, _: &ClickEvent, _, cx| this.manual_sync_gacha(cx)),
+            ));
+        if let Some((ok, message)) = &self.gacha_message {
+            row = row.child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .text_size(px(11.))
+                    .text_color(if *ok { t.success } else { t.error })
+                    .text_ellipsis()
+                    .child(message.clone()),
+            );
+        }
+        row
+    }
+
+    fn render_gacha(&self, t: Palette, cx: &mut Context<Self>) -> gpui_kit::Div {
+        div()
+            .flex()
+            .flex_col()
+            .child(self.render_gacha_toolbar(t, cx))
+            .child(self.render_gacha_body(t))
+    }
+
+    fn render_gacha_body(&self, t: Palette) -> gpui_kit::Div {
         let Some(snapshot) = &self.stats else {
             return div().child(self.empty_state(
                 t,

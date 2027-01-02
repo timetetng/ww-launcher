@@ -13,8 +13,9 @@ use super::importer::{
     import_xwuid_json,
 };
 use super::model::{GachaRecord, pool_code, pool_name};
+use super::service::{import_file, sync_url_if_new_to, sync_url_to};
 use super::stats::{compute_pool_stat, merge_pool_maps, summarize};
-use super::url::{UrlError, parse_gacha_url};
+use super::url::{UrlError, parse_gacha_url, parse_gacha_url_with_context};
 use std::collections::HashMap;
 
 const RESPONSE_FIXTURE: &str = include_str!("fixtures/response.json");
@@ -735,4 +736,202 @@ fn rejects_corrupted_and_empty_inputs() {
         apply_import(&mut cache, &mismatched),
         Err(ImportError::UidMismatch { .. })
     ));
+}
+
+fn gacha_temp_dir(label: &str) -> std::path::PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "ww-launcher-gacha-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn spawn_mock_gacha_server(expected: usize) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = std::thread::spawn(move || {
+        let mut bodies = Vec::new();
+        for _ in 0..expected {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let mut header_end = None;
+            let mut content_len = 0usize;
+            loop {
+                let read = stream.read(&mut chunk).unwrap();
+                if read == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..read]);
+                if header_end.is_none()
+                    && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+                {
+                    header_end = Some(pos + 4);
+                    let headers = String::from_utf8_lossy(&buf[..pos]).to_lowercase();
+                    for line in headers.lines() {
+                        if let Some(value) = line.strip_prefix("content-length:") {
+                            content_len = value.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                if let Some(head) = header_end
+                    && buf.len() >= head + content_len
+                {
+                    break;
+                }
+            }
+            let body = String::from_utf8_lossy(&buf[header_end.unwrap_or(0)..]).to_string();
+            let featured = body.contains("\"cardPoolType\":1,");
+            let data = if featured {
+                r#"[{"cardPoolType":"1","resourceId":1504,"qualityLevel":5,"resourceType":"角色","name":"今汐","count":1,"time":"2025-03-27 10:19:50"}]"#
+            } else {
+                "[]"
+            };
+            let response_body = format!(r#"{{"code":0,"message":"ok","data":{data}}}"#);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                response_body.len(),
+                response_body
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+            stream.flush().unwrap();
+            bodies.push(body);
+        }
+        bodies
+    });
+    (format!("http://{addr}/gacha/record/query"), handle)
+}
+
+#[test]
+fn parses_xwuid_log_snippets_and_fallbacks() {
+    let uid = Some("101449780");
+    let parsed = parse_gacha_url_with_context(
+        "{recordId:fd446edbbea412bf1947ebfcf408accb,playerId:101449780}",
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(parsed.record_id, "fd446edbbea412bf1947ebfcf408accb");
+    assert_eq!(parsed.player_id, "101449780");
+    assert_eq!(parsed.server_id, "76402e5b20be2c39f095a152090afddc");
+    assert_eq!(parsed.pool_code, 1);
+
+    let bare = parse_gacha_url_with_context("fd446edbbea412bf1947ebfcf408accb", uid, None).unwrap();
+    assert_eq!(bare.record_id, "fd446edbbea412bf1947ebfcf408accb");
+    assert_eq!(bare.player_id, "101449780");
+    assert_eq!(bare.server_id, "76402e5b20be2c39f095a152090afddc");
+
+    let custom_server = parse_gacha_url_with_context(
+        "recordId:fd446edbbea412bf1947ebfcf408accb,playerId:600435095",
+        None,
+        Some("6eb2a235b30d05efd77bedb5cf60999e"),
+    )
+    .unwrap();
+    assert_eq!(custom_server.server_id, "6eb2a235b30d05efd77bedb5cf60999e");
+
+    let international = parse_gacha_url_with_context(
+        "{recordId:fd446edbbea412bf1947ebfcf408accb,playerId:600435095}",
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(international.server_id, "6eb2a235b30d05efd77bedb5cf60999e");
+    let american = parse_gacha_url_with_context(
+        "{recordId:fd446edbbea412bf1947ebfcf408accb,playerId:500000001}",
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(american.server_id, "591d6af3a3090d8ea00d8f86cf6d7501");
+
+    assert_eq!(
+        parse_gacha_url_with_context("fd446edbbea412bf1947ebfcf408accb", None, None),
+        Err(UrlError::Missing("player_id"))
+    );
+}
+
+#[test]
+fn service_import_file_detects_and_merges() {
+    let dir = gacha_temp_dir("import");
+    let cache = dir.join("gacha_logs.json.gz");
+    let file = dir.join("export.json");
+    std::fs::write(
+        &file,
+        r#"{
+            "info": {"export_app": "XutheringWavesUID", "uid": "100000001"},
+            "list": [
+                {"cardPoolType": "角色精准调谐", "resourceId": 1504, "qualityLevel": 5, "resourceType": "角色", "name": "今汐", "count": 1, "time": "2025-03-27 10:19:50"}
+            ]
+        }"#,
+    )
+    .unwrap();
+    let first = import_file(&file, &cache).unwrap();
+    assert_eq!(first.format.as_str(), "xwuid");
+    assert_eq!(first.uid, "100000001");
+    assert_eq!(first.added, 1);
+    assert_eq!(first.total, 1);
+    assert!(cache.exists());
+    let second = import_file(&file, &cache).unwrap();
+    assert_eq!(second.added, 0);
+    assert_eq!(second.total, 1);
+    let loaded = load_cache(&cache).unwrap();
+    assert_eq!(loaded.data["角色精准调谐"].len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn service_sync_url_merges_pools_and_skips_same_url() {
+    let dir = gacha_temp_dir("sync");
+    let cache = dir.join("gacha_logs.json.gz");
+    let (endpoint, handle) = spawn_mock_gacha_server(39);
+    let url = "https://aki-gm-resources-oversea.aki-game.net/aki/gacha/index.html#/record?svr_id=6eb2a235b30d05efd77bedb5cf60999e&player_id=600435095&lang=en&gacha_id=4&gacha_type=6&svr_area=global&record_id=fd446edbbea412bf1947ebfcf408accb&resources_id=917dfa695d6c6634ee4e972bb9168f6a";
+
+    let first = sync_url_to(&cache, url, Some(&endpoint), std::time::Duration::ZERO).unwrap();
+    assert_eq!(first.uid, "600435095");
+    assert_eq!(first.added, 1);
+    assert_eq!(first.total, 1);
+    assert_eq!(first.pools_with_records, 1);
+
+    let again = sync_url_to(&cache, url, Some(&endpoint), std::time::Duration::ZERO).unwrap();
+    assert_eq!(again.added, 0);
+    assert_eq!(again.total, 1);
+
+    let snippet = "{recordId:fd446edbbea412bf1947ebfcf408accb,playerId:600435095}";
+    let third = sync_url_to(&cache, snippet, Some(&endpoint), std::time::Duration::ZERO).unwrap();
+    assert_eq!(third.added, 0);
+    assert_eq!(third.total, 1);
+
+    let bodies = handle.join().unwrap();
+    assert_eq!(bodies.len(), 39);
+    assert!(bodies[0].contains("\"cardPoolType\":1"));
+    assert!(bodies[0].contains("\"playerId\":\"600435095\""));
+    assert!(bodies[0].contains("\"serverId\":\"6eb2a235b30d05efd77bedb5cf60999e\""));
+
+    let loaded = load_cache(&cache).unwrap();
+    assert_eq!(loaded.uid, "600435095");
+    assert_eq!(loaded.data["角色精准调谐"].len(), 1);
+    assert_eq!(loaded.data["角色精准调谐"][0].name, "今汐");
+    let state = std::fs::read_to_string(super::service::sync_state_path(&cache)).unwrap();
+    assert!(state.contains("6eb2a235b30d05efd77bedb5cf60999e"));
+
+    let (endpoint2, handle2) = spawn_mock_gacha_server(13);
+    let skipped =
+        sync_url_if_new_to(&cache, snippet, Some(&endpoint2), std::time::Duration::ZERO).unwrap();
+    assert!(skipped.is_none());
+    let state_path = super::service::sync_state_path(&cache);
+    let mut state: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&state_path).unwrap()).unwrap();
+    state["last_sync_at"] = serde_json::json!(0);
+    std::fs::write(&state_path, serde_json::to_string(&state).unwrap()).unwrap();
+    let refreshed =
+        sync_url_if_new_to(&cache, snippet, Some(&endpoint2), std::time::Duration::ZERO).unwrap();
+    assert_eq!(refreshed.unwrap().added, 0);
+    assert_eq!(handle2.join().unwrap().len(), 13);
+    let _ = std::fs::remove_dir_all(&dir);
 }

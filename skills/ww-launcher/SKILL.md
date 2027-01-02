@@ -33,6 +33,10 @@ game stop --yes
 game running
 game log [--tail N]
 game gacha
+gacha import <file>
+gacha url <url>
+gacha sync
+gacha stats --json
 game download [--server cn|bilibili|global] [--tier sd|hd|uhd] [--force]
 game sync [--new] [--recheck]
 game update --check
@@ -117,6 +121,22 @@ ww-launcher --json game gacha
 - 停止游戏必须 `--yes`，返回 `stopped_processes`，这是游戏主进程 + SDK/平台辅助进程 + 属于该游戏/prefix 的 Wine 相关进程的总数，不是游戏实例数。可能较大（例如 18）。
 - `game log` 读取本机 `game_log_path`（`WW_LINUX_HOME/logs/game.log` 或默认 `~/.local/share/ww-linux/logs/game.log`），不是后端 `log` RPC。
 - `game gacha` 调用后端 `log` RPC 查找抽卡记录链接，返回 `found`、`url`、`reason`。
+
+### 抽卡记录
+
+```bash
+ww-launcher --json gacha import ~/Downloads/gacha_logs.json
+ww-launcher --json gacha url 'https://.../index.html#/record?...'
+ww-launcher --json gacha sync
+ww-launcher --json gacha stats
+```
+
+- `gacha import` 自动识别 xwuid（json/gz/zip）、小黑盒、鸣潮工坊导出，合并进本地缓存；返回 `format`（`xwuid`/`xhh`/`mcgf`）、`uid`、`added`、`total`、`cache`。
+- `gacha url` 解析完整链接、query 串或 xwuid 日志片段（`recordId`/`playerId` 等），拉取全部 13 个卡池并合并；返回 `uid`、`added`、`total`、`pools_with_records`、`cache`。
+- `gacha sync` 通过后端 `log` RPC 从游戏日志查找抽卡链接并强制同步；找不到链接时以运行错误退出；返回 `found`、`uid`、`added`、`total`、`pools_with_records`、`cache`。
+- `gacha stats` 读取本地 `~/.local/share/ww-launcher/gacha/gacha_logs.json.gz`，输出 `uid`、`data_time`、`total`、`rank_s_count`、`up_count`、`lose_count`、`pools`（各池明细与五星列表）等汇总字段。
+- 缓存路径可用 `XDG_DATA_HOME` 重定向；同步状态与上次链接指纹保存在同目录 `sync_state.json`。游戏运行时 GUI 每 15 秒自动检查日志链接并同步。
+- 同一条链接在 180 秒冷却期内自动同步会跳过，手动 `gacha sync` / `gacha url` 仍会强制刷新。
 
 ### 游戏文件与增量更新
 

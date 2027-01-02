@@ -216,6 +216,10 @@ impl LauncherView {
             stats_busy: false,
             stats_sync_busy: false,
             stats_sign_in_busy: false,
+            gacha_sync_busy: false,
+            gacha_pick_busy: false,
+            gacha_message: None,
+            last_gacha_auto_sync: None,
             selected_clean: Vec::new(),
             log_lookup: None,
             status_busy,
@@ -302,6 +306,7 @@ impl LauncherView {
         if page == Page::Home {
             view.refresh_stats(cx);
         }
+        view.auto_sync_gacha(cx);
         view.auto_sign_in_on_startup(cx);
         view.refresh_setup(cx);
         view.check_updates(cx);
@@ -439,6 +444,14 @@ impl LauncherView {
                     }
                     if running {
                         crate::stats::heartbeat(crate::stats::unix_now());
+                        if !this.gacha_sync_busy
+                            && this
+                                .last_gacha_auto_sync
+                                .is_none_or(|last| last.elapsed() >= Duration::from_secs(15))
+                        {
+                            this.auto_sync_gacha(cx);
+                            dirty = true;
+                        }
                     } else if was_running && !this.launching {
                         crate::stats::finish_session_clean(crate::stats::unix_now());
                     }
