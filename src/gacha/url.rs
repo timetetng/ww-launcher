@@ -97,34 +97,144 @@ fn find_param<'a>(pairs: &'a [(&'a str, &'a str)], names: &[&str]) -> Option<&'a
     None
 }
 
-/// 解析抽卡链接，支持完整 URL、仅查询串、带 hash 路由的链接以及去掉空白换行的文本。
+fn parse_pairs(segment: &str, allow_colon: bool) -> Vec<(String, String)> {
+    segment
+        .split(['&', ',', ';'])
+        .map(|part| part.trim_matches(['{', '}', '?', '#', '"', '\'']))
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| {
+            let (key, value) = part.split_once('=').or_else(|| {
+                if allow_colon {
+                    part.split_once(':')
+                } else {
+                    None
+                }
+            })?;
+            let key = key.trim_matches(['{', '}', '"', '\'']);
+            let value = value.trim_matches(['{', '}', '"', '\'']);
+            Some((percent_decode(key), percent_decode(value)))
+        })
+        .collect()
+}
+
+fn collect_pairs(compact: &str) -> Vec<(String, String)> {
+    let query = query_segment(compact);
+    let mut pairs = parse_pairs(query, false);
+    let known = ["player_id", "playerId", "record_id", "recordId"];
+    let missing = known.iter().any(|key| {
+        !pairs
+            .iter()
+            .any(|(pair_key, value)| pair_key == key && !value.is_empty())
+    });
+    if missing {
+        let alternate = if query.is_empty() {
+            compact
+                .trim_matches(['{', '}', '?', '#'])
+                .trim_end_matches('#')
+        } else {
+            query
+        };
+        let extra = parse_pairs(alternate, true);
+        for (key, value) in extra {
+            if !pairs.iter().any(|(existing, _)| existing == &key) {
+                pairs.push((key, value));
+            }
+        }
+    }
+    pairs
+}
+
+const CN_SERVER_ID: &str = "76402e5b20be2c39f095a152090afddc";
+const NET_SERVER_ID_DEFAULT: &str = "919752ae5ea09c1ced910dd668a63ffb";
+
+fn server_id_for_uid(uid: u64) -> &'static str {
+    if uid < 200_000_000 {
+        return CN_SERVER_ID;
+    }
+    match uid / 100_000_000 {
+        5 => "591d6af3a3090d8ea00d8f86cf6d7501",
+        6 => "6eb2a235b30d05efd77bedb5cf60999e",
+        7 => "86d52186155b148b5c138ceb41be9650",
+        8 => "919752ae5ea09c1ced910dd668a63ffb",
+        9 => "10cd7254d57e58ae560b15d51e34b4c8",
+        _ => NET_SERVER_ID_DEFAULT,
+    }
+}
+
+/// 解析抽卡链接，支持完整 URL、仅查询串、带 hash 路由的链接、JSON 风格参数文本以及去掉空白换行的文本。
 pub fn parse_gacha_url(input: &str) -> Result<ParsedGachaUrl, UrlError> {
-    let compact: String = input.chars().filter(|c| !c.is_whitespace()).collect();
+    parse_gacha_url_inner(input, None, None)
+}
+
+/// 与 parse_gacha_url 相同，但在链接缺少 player_id 时使用给定 UID。
+pub fn parse_gacha_url_with_uid(
+    input: &str,
+    uid: Option<&str>,
+) -> Result<ParsedGachaUrl, UrlError> {
+    parse_gacha_url_inner(input, uid, None)
+}
+
+/// 支持 xwuid 日志片段：缺少 svr_id 时国服 UID 回退到国服服务器标识，缺少 gacha_type 时按 1 处理。
+pub fn parse_gacha_url_with_context(
+    input: &str,
+    uid: Option<&str>,
+    last_server_id: Option<&str>,
+) -> Result<ParsedGachaUrl, UrlError> {
+    parse_gacha_url_inner(input, uid, last_server_id)
+}
+
+fn parse_gacha_url_inner(
+    input: &str,
+    fallback_uid: Option<&str>,
+    last_server_id: Option<&str>,
+) -> Result<ParsedGachaUrl, UrlError> {
+    let compact: String = input
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '"' && *c != '\'')
+        .collect();
     if compact.is_empty() {
         return Err(UrlError::EmptyUrl);
     }
-    let query = query_segment(&compact);
-    let pairs: Vec<(String, String)> = query
-        .split('&')
-        .filter(|part| !part.is_empty())
-        .filter_map(|part| {
-            let (key, value) = part.split_once('=').unwrap_or((part, ""));
-            Some((percent_decode(key), percent_decode(value)))
-        })
-        .collect();
+    let bare_record_id = !compact.contains(['=', ':', '/'])
+        && compact.len() == 32
+        && compact.chars().all(|c| c.is_ascii_alphanumeric());
+    let pairs = if bare_record_id {
+        Vec::new()
+    } else {
+        collect_pairs(&compact)
+    };
     let borrowed: Vec<(&str, &str)> = pairs
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect();
 
-    let player_raw =
-        find_param(&borrowed, &["player_id", "playerId"]).ok_or(UrlError::Missing("player_id"))?;
-    let record_id =
-        find_param(&borrowed, &["record_id", "recordId"]).ok_or(UrlError::Missing("record_id"))?;
-    let server_id =
-        find_param(&borrowed, &["svr_id", "serverId"]).ok_or(UrlError::Missing("svr_id"))?;
-    let pool_raw = find_param(&borrowed, &["gacha_type", "gachaType"])
-        .ok_or(UrlError::Missing("gacha_type"))?;
+    let fallback = fallback_uid.filter(|uid| !uid.is_empty());
+    let lenient = fallback.is_some()
+        || last_server_id.is_some()
+        || find_param(&borrowed, &["player_id", "playerId"]).is_some();
+    let player_raw = find_param(&borrowed, &["player_id", "playerId"])
+        .or(fallback)
+        .ok_or(UrlError::Missing("player_id"))?;
+    let record_id = if bare_record_id {
+        compact.as_str()
+    } else {
+        find_param(&borrowed, &["record_id", "recordId"]).ok_or(UrlError::Missing("record_id"))?
+    };
+    let server_id = match find_param(&borrowed, &["svr_id", "serverId"]) {
+        Some(value) => value,
+        None => last_server_id
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                let uid: u64 = player_raw.parse().ok()?;
+                Some(server_id_for_uid(uid))
+            })
+            .ok_or(UrlError::Missing("svr_id"))?,
+    };
+    let pool_raw = match find_param(&borrowed, &["gacha_type", "gachaType"]) {
+        Some(value) => value,
+        None if lenient => "1",
+        None => return Err(UrlError::Missing("gacha_type")),
+    };
     let lang = find_param(&borrowed, &["lang", "languageCode"]).unwrap_or("zh-Hans");
 
     if player_raw.is_empty() || !player_raw.chars().all(|c| c.is_ascii_digit()) {

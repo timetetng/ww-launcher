@@ -80,6 +80,7 @@ impl LauncherView {
             Modal::EditThemeColor => self.render_modal_edit_theme_color(t, cx),
             Modal::FontPicker(target) => self.render_modal_font_picker(t, target, cx),
             Modal::WallpaperPath => self.render_modal_wallpaper_path(t, cx),
+            Modal::GachaUrl => self.render_modal_gacha_url(t, cx),
             Modal::Stamina => self.render_modal_stamina(t, cx),
         };
 
@@ -98,6 +99,7 @@ impl LauncherView {
             Modal::Onboarding => 11,
             Modal::EditUpdateMirror(_) => 12,
             Modal::Stamina => 13,
+            Modal::GachaUrl => 14,
         };
         let _ = window;
         div()
@@ -114,6 +116,7 @@ impl LauncherView {
                 | Modal::EditConfig { .. }
                 | Modal::EditGameDir
                 | Modal::EditMeta(_)
+                | Modal::GachaUrl
                 | Modal::Stamina => {
                     this.modal = Modal::None;
                     cx.notify();

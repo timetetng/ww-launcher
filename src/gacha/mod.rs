@@ -7,6 +7,7 @@ pub mod cache;
 pub mod http;
 pub mod importer;
 pub mod model;
+pub mod service;
 pub mod stats;
 pub mod url;
 

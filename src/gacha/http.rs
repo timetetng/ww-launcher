@@ -22,10 +22,19 @@ pub fn fetch_pool(
     parsed: &ParsedGachaUrl,
     pool_code: u32,
 ) -> Result<Vec<GachaRecord>, ApiError> {
+    fetch_pool_at(client, parsed, pool_code, endpoint_for(&parsed.player_id))
+}
+
+/// 向指定接口地址请求单个卡池的记录。
+pub fn fetch_pool_at(
+    client: &reqwest::blocking::Client,
+    parsed: &ParsedGachaUrl,
+    pool_code: u32,
+    endpoint: &str,
+) -> Result<Vec<GachaRecord>, ApiError> {
     let body = build_request_body(parsed, pool_code);
-    let url = endpoint_for(&parsed.player_id);
     let response = client
-        .post(url)
+        .post(endpoint)
         .json(&body)
         .send()
         .map_err(|error| ApiError::Http(error.to_string()))?;
@@ -46,12 +55,22 @@ pub fn fetch_all_pools(
     parsed: &ParsedGachaUrl,
     delay: Duration,
 ) -> Result<BTreeMap<String, Vec<GachaRecord>>, ApiError> {
+    fetch_all_pools_at(client, parsed, delay, endpoint_for(&parsed.player_id))
+}
+
+/// 从指定接口地址拉取全部 13 个卡池。
+pub fn fetch_all_pools_at(
+    client: &reqwest::blocking::Client,
+    parsed: &ParsedGachaUrl,
+    delay: Duration,
+    endpoint: &str,
+) -> Result<BTreeMap<String, Vec<GachaRecord>>, ApiError> {
     let mut result = BTreeMap::new();
     for (index, (code, name)) in POOLS.iter().enumerate() {
         if index > 0 && !delay.is_zero() {
             std::thread::sleep(delay);
         }
-        let records = fetch_pool(client, parsed, *code)?;
+        let records = fetch_pool_at(client, parsed, *code, endpoint)?;
         result.insert((*name).to_string(), records);
     }
     Ok(result)

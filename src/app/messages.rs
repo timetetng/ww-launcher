@@ -67,6 +67,9 @@ impl LauncherView {
                                 if self.page == Page::Clean && self.clean_categories.is_none() {
                                     self.refresh_clean(cx);
                                 }
+                                if self.last_gacha_auto_sync.is_none() {
+                                    self.auto_sync_gacha(cx);
+                                }
                             }
                         }
                         Err(error) => self.notify_error(format!("配置响应异常：{error}")),
@@ -261,6 +264,68 @@ impl LauncherView {
                         self.notify_ok("已取消库街区登录");
                     }
                     Err(error) => self.notify_error(format!("库街区登录失败：{error}")),
+                }
+                cx.notify();
+            }
+            UiMessage::GachaSync { manual, result } => {
+                self.gacha_sync_busy = false;
+                match result {
+                    Ok(Some(outcome)) => {
+                        let message = format!(
+                            "抽卡记录同步完成：新增 {} 抽，共 {} 抽",
+                            outcome.added, outcome.total
+                        );
+                        self.set_gacha_message(true, message.clone());
+                        self.push_log("gacha", "success", message.clone());
+                        if manual {
+                            self.notify_ok(message);
+                        }
+                        self.refresh_stats(cx);
+                    }
+                    Ok(None) => {
+                        if manual {
+                            let message = "没有发现新的抽卡链接".to_string();
+                            self.set_gacha_message(true, message.clone());
+                            self.notify_ok(message);
+                        }
+                    }
+                    Err(error) => {
+                        let message = format!("抽卡同步失败：{error}");
+                        self.set_gacha_message(false, message.clone());
+                        self.push_log(
+                            "gacha",
+                            if manual { "error" } else { "warning" },
+                            message.clone(),
+                        );
+                        if manual {
+                            self.notify_error(message);
+                        }
+                    }
+                }
+                cx.notify();
+            }
+            UiMessage::GachaImport(result) => {
+                self.gacha_pick_busy = false;
+                match result {
+                    Ok(Some(outcome)) => {
+                        let message = format!(
+                            "导入成功（{}）：新增 {} 抽，共 {} 抽",
+                            outcome.format.as_str(),
+                            outcome.added,
+                            outcome.total
+                        );
+                        self.set_gacha_message(true, message.clone());
+                        self.push_log("gacha", "success", message.clone());
+                        self.notify_ok(message);
+                        self.refresh_stats(cx);
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        let message = format!("导入抽卡记录失败：{error}");
+                        self.set_gacha_message(false, message.clone());
+                        self.push_log("gacha", "error", message.clone());
+                        self.notify_error(message);
+                    }
                 }
                 cx.notify();
             }

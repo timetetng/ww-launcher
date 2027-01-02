@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::io::Read;
+use std::sync::OnceLock;
 
 use flate2::read::GzDecoder;
 use serde_json::Value;
@@ -34,6 +35,24 @@ impl fmt::Display for ImportError {
 }
 
 impl std::error::Error for ImportError {}
+
+/// 自动识别出的导入来源。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportFormat {
+    Xwuid,
+    Xhh,
+    Mcgf,
+}
+
+impl ImportFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Xwuid => "xwuid",
+            Self::Xhh => "xhh",
+            Self::Mcgf => "mcgf",
+        }
+    }
+}
 
 /// 导入解析结果：记录可能只包含五星，由调用方合并进缓存。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -659,6 +678,120 @@ pub fn import_mcgf_json(text: &str) -> Result<ImportedData, ImportError> {
 
     data.normalize();
     Ok(data)
+}
+
+fn name_to_id_map() -> &'static HashMap<String, u64> {
+    static MAP: OnceLock<HashMap<String, u64>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        let raw: HashMap<String, String> =
+            serde_json::from_str(include_str!("name_ids.json")).unwrap_or_default();
+        let mut map = HashMap::new();
+        for (id, name) in raw {
+            if let Ok(id) = id.parse::<u64>() {
+                map.insert(name, id);
+            }
+        }
+        map
+    })
+}
+
+fn is_mcgf_document(root: &Value) -> bool {
+    let object = match root.as_object() {
+        Some(object) => object,
+        None => return false,
+    };
+    if object.contains_key("card_analysis_json") {
+        return true;
+    }
+    object
+        .get("data")
+        .and_then(Value::as_object)
+        .is_some_and(|data| data.contains_key("card_analysis_json"))
+}
+
+fn is_xhh_document(root: &Value) -> bool {
+    let object = match root.as_object() {
+        Some(object) => object,
+        None => return false,
+    };
+    if object.contains_key("gacha_record") {
+        return true;
+    }
+    object
+        .get("result")
+        .and_then(Value::as_object)
+        .is_some_and(|result| result.contains_key("gacha_record"))
+}
+
+fn import_json_auto(text: &str) -> Result<(ImportFormat, ImportedData), ImportError> {
+    let trimmed = text.trim_start_matches('\u{feff}');
+    if trimmed.trim().is_empty() {
+        return Err(ImportError::Json("内容为空".into()));
+    }
+    let root: Value =
+        serde_json::from_str(trimmed).map_err(|error| ImportError::Json(error.to_string()))?;
+    if !root.is_object() {
+        return Err(ImportError::Json("顶层不是对象".into()));
+    }
+    if is_mcgf_document(&root) {
+        return Ok((ImportFormat::Mcgf, import_mcgf_json(trimmed)?));
+    }
+    if is_xhh_document(&root) {
+        return Ok((
+            ImportFormat::Xhh,
+            import_xhh_json(trimmed, name_to_id_map())?,
+        ));
+    }
+    Ok((ImportFormat::Xwuid, import_xwuid_json(trimmed)?))
+}
+
+fn import_zip_auto(bytes: &[u8]) -> Result<(ImportFormat, ImportedData), ImportError> {
+    let cursor = std::io::Cursor::new(bytes);
+    let mut archive =
+        zip::ZipArchive::new(cursor).map_err(|error| ImportError::Archive(error.to_string()))?;
+    let mut last_error = None;
+    for index in 0..archive.len() {
+        let mut entry = match archive.by_index(index) {
+            Ok(entry) => entry,
+            Err(error) => {
+                last_error = Some(ImportError::Archive(error.to_string()));
+                continue;
+            }
+        };
+        if entry.is_dir() {
+            continue;
+        }
+        let mut content = Vec::new();
+        if let Err(error) = entry.read_to_end(&mut content) {
+            last_error = Some(ImportError::Archive(error.to_string()));
+            continue;
+        }
+        match import_bytes_detect(&content) {
+            Ok(data) => return Ok(data),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| ImportError::Archive("压缩包内没有记录文件".into())))
+}
+
+/// 自动识别 xwuid、小黑盒、鸣潮工坊的 JSON、gzip 与 zip 导入内容。
+pub fn import_bytes_detect(bytes: &[u8]) -> Result<(ImportFormat, ImportedData), ImportError> {
+    if bytes.is_empty() {
+        return Err(ImportError::Json("内容为空".into()));
+    }
+    if bytes.starts_with(&[0x1f, 0x8b]) {
+        let mut decoder = GzDecoder::new(bytes);
+        let mut text = String::new();
+        decoder
+            .read_to_string(&mut text)
+            .map_err(|error| ImportError::Archive(error.to_string()))?;
+        return import_json_auto(&text);
+    }
+    if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") {
+        return import_zip_auto(bytes);
+    }
+    let text = std::str::from_utf8(bytes).map_err(|error| ImportError::Json(error.to_string()))?;
+    import_json_auto(text)
 }
 
 /// 将导入结果合并进本地缓存；UID 冲突时报错，已有记录优先。

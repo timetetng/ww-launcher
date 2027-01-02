@@ -12,6 +12,7 @@ use gpui_kit::component::slider::SliderState;
 use gpui_kit::{Entity, Hsla};
 use serde_json::Value;
 use ww_launcher::backend::{BackendClient, BackendError};
+use ww_launcher::gacha::service::{ImportOutcome, SyncOutcome};
 
 use crate::home::{StatsSnapshot, StatsTab};
 use crate::logging::LogTone;
@@ -220,6 +221,7 @@ pub enum Modal {
     FontPicker(FontTarget),
     EditThemeColor,
     EditUpdateMirror(UpdateMirrorField),
+    GachaUrl,
     Stamina,
     Onboarding,
 }
@@ -300,6 +302,11 @@ pub enum UiMessage {
         seq: u64,
         result: Result<String, String>,
     },
+    GachaSync {
+        manual: bool,
+        result: Result<Option<SyncOutcome>, String>,
+    },
+    GachaImport(Result<Option<ImportOutcome>, String>),
 }
 
 #[derive(Clone)]
@@ -364,6 +371,10 @@ pub struct LauncherView {
     pub stats_sign_in_busy: bool,
     pub kurobbs_login: KurobbsLoginState,
     pub kurobbs_token_input: Entity<InputState>,
+    pub gacha_sync_busy: bool,
+    pub gacha_pick_busy: bool,
+    pub gacha_message: Option<(bool, String)>,
+    pub last_gacha_auto_sync: Option<Instant>,
     pub selected_clean: Vec<String>,
     pub log_lookup: Option<LogLookup>,
     pub status_busy: bool,

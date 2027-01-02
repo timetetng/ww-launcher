@@ -27,9 +27,11 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk
 
 kind = sys.argv[1]
-title = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else (
-    "选择壁纸目录" if kind == "directory" else "选择壁纸图片"
-)
+default_title = {
+    "directory": "选择壁纸目录",
+    "gacha": "选择抽卡记录文件",
+}.get(kind, "选择壁纸图片")
+title = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else default_title
 action = (
     Gtk.FileChooserAction.SELECT_FOLDER
     if kind == "directory"
@@ -48,8 +50,19 @@ if kind == "file":
     ):
         image_filter.add_pattern(pattern)
     dialog.add_filter(image_filter)
+elif kind == "gacha":
+    data_filter = Gtk.FileFilter()
+    data_filter.set_name("抽卡记录（json / gz / zip）")
+    for pattern in ("*.json", "*.gz", "*.zip", "*.JSON", "*.GZ", "*.ZIP"):
+        data_filter.add_pattern(pattern)
+    dialog.add_filter(data_filter)
 home = os.path.expanduser("~")
-for candidate in (os.path.join(home, "Pictures"), home):
+candidates = (
+    (os.path.join(home, "Downloads"), os.path.join(home, "Documents"), home)
+    if kind == "gacha"
+    else (os.path.join(home, "Pictures"), home)
+)
+for candidate in candidates:
     if os.path.isdir(candidate):
         dialog.set_current_folder(candidate)
         break

@@ -2,10 +2,12 @@
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
+
 use super::model::{GachaRecord, POOLS, is_character_limited, is_limited};
 
 /// 单条五星摘要。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FiveStar {
     pub name: String,
     pub resource_id: u64,
@@ -20,7 +22,7 @@ pub struct FiveStar {
 }
 
 /// 单个卡池统计，字段命名与 xwuid 统计口径保持一致。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PoolStat {
     pub pool: String,
     pub total: u32,
@@ -52,7 +54,7 @@ pub struct PoolStat {
 }
 
 /// 多池合并后的总览。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GachaSummary {
     pub pools: Vec<PoolStat>,
     pub total: u32,

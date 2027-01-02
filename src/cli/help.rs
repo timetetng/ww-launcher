@@ -17,6 +17,12 @@ pub(crate) const HELP: &str = r#"ww-launcher - 鸣潮 · 潮汐驾驶台
 统计：
   stats                                本地游戏时长统计（总时长、今日/本周/本月、连续天数、启动次数、平均/最长、最近 10 条）
 
+抽卡记录：
+  gacha import <文件>                  自动识别 xwuid（json/gz/zip）、小黑盒、鸣潮工坊并合并进缓存
+  gacha url <链接>                     解析抽卡链接并拉取全部卡池合并进缓存
+  gacha sync                           从游戏日志查找抽卡链接并同步
+  gacha stats --json                   输出本地抽卡统计与各卡池明细
+
 游戏：
   game launch [--tier sd|hd|uhd]
   game stop --yes
@@ -101,7 +107,10 @@ pub(crate) const HELP: &str = r#"ww-launcher - 鸣潮 · 潮汐驾驶台
   ww-launcher config set env_vars 'FOO=bar; BAR=baz'
   ww-launcher backend config set lang zh
   ww-launcher game gacha --json
-  ww-launcher game resume
+  ww-launcher gacha import ~/Downloads/gacha_logs.json
+  ww-launcher gacha url 'https://.../index.html#/record?...'
+  ww-launcher gacha sync --json
+  ww-launcher gacha stats --json
   ww-launcher self-update --check --json
 
 退出码：0 成功，1 运行失败，2 参数或用法错误。

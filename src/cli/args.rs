@@ -111,10 +111,48 @@ pub(crate) fn parse_command(tokens: &[String]) -> Result<Command, CliError> {
         "wallpaper" => Ok(Command::Wallpaper(parse_wallpaper(rest)?)),
         "backend" => Ok(Command::Backend(parse_backend(rest)?)),
         "kurobbs" => Ok(Command::Kurobbs(parse_kurobbs(rest)?)),
+        "gacha" => Ok(Command::Gacha(parse_gacha(rest)?)),
         "doctor" => parse_doctor(rest),
         "paths" => Ok(parse_paths(rest)?),
         "self-update" => Ok(parse_self_update(rest)?),
         other => Err(CliError::usage(format!("未知子命令：{other}"))),
+    }
+}
+
+pub(crate) fn parse_gacha(tokens: &[String]) -> Result<GachaCmd, CliError> {
+    let (name, rest) = subcommand(tokens, "gacha")?;
+    match name {
+        "import" => {
+            let file = rest
+                .first()
+                .ok_or_else(|| CliError::usage("gacha import 缺少文件路径"))?;
+            if let Some(extra) = rest.get(1) {
+                return Err(unexpected(extra));
+            }
+            Ok(GachaCmd::Import { file: file.clone() })
+        }
+        "url" => {
+            let url = rest
+                .first()
+                .ok_or_else(|| CliError::usage("gacha url 缺少抽卡链接"))?;
+            if let Some(extra) = rest.get(1) {
+                return Err(unexpected(extra));
+            }
+            Ok(GachaCmd::Url { url: url.clone() })
+        }
+        "sync" => {
+            if let Some(extra) = rest.first() {
+                return Err(unexpected(extra));
+            }
+            Ok(GachaCmd::Sync)
+        }
+        "stats" => {
+            if let Some(extra) = rest.first() {
+                return Err(unexpected(extra));
+            }
+            Ok(GachaCmd::Stats)
+        }
+        other => Err(CliError::usage(format!("未知 gacha 子命令：{other}"))),
     }
 }
 

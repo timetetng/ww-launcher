@@ -1222,3 +1222,67 @@ fn pending_json_serializes_checkpoint_or_null() {
     assert!(!checkpoint_path.exists());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn parses_gacha_commands() {
+    let parsed = parse_args(&args(&["gacha", "import", "/tmp/a.json"])).unwrap();
+    assert_eq!(
+        parsed,
+        Parsed::Run(
+            Global {
+                json: false,
+                game_dir: None,
+                config: None,
+            },
+            Command::Gacha(GachaCmd::Import {
+                file: "/tmp/a.json".into()
+            })
+        )
+    );
+    let parsed = parse_args(&args(&[
+        "gacha",
+        "url",
+        "https://example.test/record?a=1&b=2",
+        "--json",
+    ]))
+    .unwrap();
+    assert_eq!(
+        parsed,
+        Parsed::Run(
+            Global {
+                json: true,
+                game_dir: None,
+                config: None,
+            },
+            Command::Gacha(GachaCmd::Url {
+                url: "https://example.test/record?a=1&b=2".into()
+            })
+        )
+    );
+    assert!(matches!(
+        parse_args(&args(&["gacha", "sync"])).unwrap(),
+        Parsed::Run(_, Command::Gacha(GachaCmd::Sync))
+    ));
+    assert!(matches!(
+        parse_args(&args(&["gacha", "stats", "--json"])).unwrap(),
+        Parsed::Run(_, Command::Gacha(GachaCmd::Stats))
+    ));
+    assert_eq!(
+        parse_args(&args(&["gacha"])).unwrap_err().kind,
+        ErrorKind::Usage
+    );
+    assert_eq!(
+        parse_args(&args(&["gacha", "import"])).unwrap_err().kind,
+        ErrorKind::Usage
+    );
+    assert_eq!(
+        parse_args(&args(&["gacha", "url"])).unwrap_err().kind,
+        ErrorKind::Usage
+    );
+    assert_eq!(
+        parse_args(&args(&["gacha", "sync", "extra"]))
+            .unwrap_err()
+            .kind,
+        ErrorKind::Usage
+    );
+}
