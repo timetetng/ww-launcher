@@ -37,9 +37,14 @@ fn paths_reports_isolated_locations_and_honors_game_dir_override() {
     );
     assert_eq!(data["game"], Value::String(game_dir));
     let expected_log = if cfg!(windows) {
-        env.home.join(".local/share/ww-launcher/logs/game.log")
+        env.home
+            .join(".local")
+            .join("share")
+            .join("ww-launcher")
+            .join("logs")
+            .join("game.log")
     } else {
-        env.linux_home.join("logs/game.log")
+        env.linux_home.join("logs").join("game.log")
     };
     assert_eq!(
         data["log"],
