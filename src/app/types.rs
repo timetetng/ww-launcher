@@ -34,6 +34,12 @@ pub enum Page {
     Settings,
 }
 
+impl Page {
+    pub fn uses_wallpaper_blur(self) -> bool {
+        !matches!(self, Self::Home | Self::Stats)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     Appearance,
@@ -379,4 +385,18 @@ pub struct LauncherView {
     pub toast: Option<Toast>,
     pub toast_seq: u64,
     pub confirm_remember: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Page;
+
+    #[test]
+    fn wallpaper_blur_only_applies_to_non_home_pages() {
+        assert!(!Page::Home.uses_wallpaper_blur());
+        assert!(!Page::Stats.uses_wallpaper_blur());
+        assert!(Page::Install.uses_wallpaper_blur());
+        assert!(Page::Clean.uses_wallpaper_blur());
+        assert!(Page::Settings.uses_wallpaper_blur());
+    }
 }
